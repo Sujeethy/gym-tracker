@@ -18,10 +18,11 @@ import {
 	estimateTokens,
 } from '../../lib/digest';
 import { formatHumanDuration } from '../../lib/restMath';
-import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { isConfiguredFromStorage, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import type { AuthState } from '../../hooks/useAuth';
 import type { RecentWorkoutSummaryRow, SyncStatus } from '../../types/domain';
 import { PatchModal } from './PatchModal';
+import { SupabaseSetupModal } from '../layout/SupabaseSetupModal';
 
 interface HistoryAiScreenProps {
 	auth: AuthState;
@@ -69,6 +70,7 @@ export function HistoryAiScreen({
 	const [digestPreview, setDigestPreview] = useState<string | null>(null);
 	const [showPatchModal, setShowPatchModal] = useState(false);
 	const [copyingDigest, setCopyingDigest] = useState(false);
+	const [showSupabaseSetup, setShowSupabaseSetup] = useState(false);
 
 	function showToast(msg: string) {
 		setToastMsg(msg);
@@ -228,14 +230,30 @@ export function HistoryAiScreen({
 					</button>
 				</div>
 
-				<div className="pt-1 border-t border-zinc-800/80 flex items-center justify-between">
-					{auth.isLocalOnly && isSupabaseConfigured ? (
+				<div className="pt-1 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+					{auth.isLocalOnly ? (
 						<button
 							type="button"
-							onClick={() => void auth.exitLocalMode()}
-							className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
+							onClick={() => {
+								if (isSupabaseConfigured) {
+									void auth.exitLocalMode();
+								} else {
+									setShowSupabaseSetup(true);
+								}
+							}}
+							className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
 						>
-							Connect Supabase Account
+							{isSupabaseConfigured
+								? 'Sign In to Supabase (Sync Local Data)'
+								: 'Connect Supabase (Cloud Sync)'}
+						</button>
+					) : isConfiguredFromStorage ? (
+						<button
+							type="button"
+							onClick={() => setShowSupabaseSetup(true)}
+							className="text-[11px] text-zinc-400 hover:text-emerald-400"
+						>
+							Supabase Settings
 						</button>
 					) : (
 						<span className="text-[11px] text-zinc-500">
@@ -378,6 +396,12 @@ export function HistoryAiScreen({
 					}}
 				/>
 			)}
+
+			<SupabaseSetupModal
+				open={showSupabaseSetup}
+				onClose={() => setShowSupabaseSetup(false)}
+				onBeforeConnect={auth.exitLocalMode}
+			/>
 		</div>
 	);
 }

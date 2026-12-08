@@ -1,4 +1,4 @@
-import { db, setMeta } from './db';
+import { db, LOCAL_USER_ID, setMeta } from './db';
 import { isSupabaseConfigured, supabase } from './supabase';
 import type {
 	Split,
@@ -293,4 +293,74 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 	} catch (err) {
 		return { ok: false, error: formatSyncError(err) };
 	}
+}
+
+/**
+ * Transfers any splits, exercises, sessions, and sets created in Local Only
+ * mode (`LOCAL_USER_ID`) to a newly signed-in Supabase user and queues them for sync.
+ */
+export async function migrateLocalDataToUser(newUserId: string): Promise<number> {
+	if (!newUserId || newUserId === LOCAL_USER_ID) return 0;
+
+	const [localSplits, localExercises, localSessions, localSets, active] =
+		await Promise.all([
+			db.splits.where('user_id').equals(LOCAL_USER_ID).toArray(),
+			db.splitExercises.where('user_id').equals(LOCAL_USER_ID).toArray(),
+			db.workoutSessions.where('user_id').equals(LOCAL_USER_ID).toArray(),
+			db.workoutSets.where('user_id').equals(LOCAL_USER_ID).toArray(),
+			db.activeSession.get('current'),
+		]);
+
+	const total =
+		localSplits.length +
+		localExercises.length +
+		localSessions.length +
+		localSets.length;
+
+	if (total === 0 && active?.userId !== LOCAL_USER_ID) {
+		return 0;
+	}
+
+	await db.transaction(
+		'rw',
+		[
+			db.splits,
+			db.splitExercises,
+			db.workoutSessions,
+			db.workoutSets,
+			db.activeSession,
+			db.syncQueue,
+		],
+		async () => {
+			for (const s of localSplits) {
+				const migrated = { ...s, user_id: newUserId };
+				await db.splits.put(migrated);
+				await enqueueMutation('upsert', 'splits', migrated.id, { ...migrated });
+			}
+			for (const ex of localExercises) {
+				const migrated = { ...ex, user_id: newUserId };
+				await db.splitExercises.put(migrated);
+				await enqueueMutation('upsert', 'split_exercises', migrated.id, {
+					...migrated,
+				});
+			}
+			for (const sess of localSessions) {
+				const migrated = { ...sess, user_id: newUserId };
+				await db.workoutSessions.put(migrated);
+				await enqueueMutation('upsert', 'workout_sessions', migrated.id, {
+					...migrated,
+				});
+			}
+			for (const ws of localSets) {
+				const migrated = { ...ws, user_id: newUserId };
+				await db.workoutSets.put(migrated);
+				await enqueueMutation('upsert', 'workout_sets', migrated.id, { ...migrated });
+			}
+			if (active && active.userId === LOCAL_USER_ID) {
+				await db.activeSession.put({ ...active, userId: newUserId });
+			}
+		}
+	);
+
+	return total;
 }

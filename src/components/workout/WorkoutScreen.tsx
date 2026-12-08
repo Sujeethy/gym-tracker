@@ -31,6 +31,7 @@ import { ExerciseCard } from './ExerciseCard';
 import { RestTimerBar } from './RestTimerBar';
 import { SessionSummaryModal } from './SessionSummaryModal';
 import { SwapSheet } from './SwapSheet';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface WorkoutScreenProps {
 	userId: string;
@@ -631,30 +632,6 @@ export function WorkoutScreen({
 				</div>
 			</div>
 
-			{confirmDiscard && (
-				<div className="bg-red-950/60 border border-red-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3">
-					<span className="text-xs text-red-200 font-medium">
-						Discard active workout? Logged sets will be deleted.
-					</span>
-					<div className="flex gap-2 shrink-0">
-						<button
-							type="button"
-							onClick={() => setConfirmDiscard(false)}
-							className="px-3 py-1.5 rounded-lg bg-zinc-800 text-xs font-medium"
-						>
-							Keep
-						</button>
-						<button
-							type="button"
-							onClick={() => void handleDiscardWorkout()}
-							className="px-3 py-1.5 rounded-lg bg-red-500 text-zinc-950 text-xs font-semibold"
-						>
-							Discard
-						</button>
-					</div>
-				</div>
-			)}
-
 			{/* Exercise Cards */}
 			<div className="space-y-3">
 				{activeSession.exercises.map((ex) => (
@@ -725,6 +702,16 @@ export function WorkoutScreen({
 					onConfirmFinish={handleFinishWorkout}
 				/>
 			)}
+
+			<ConfirmDialog
+				open={confirmDiscard}
+				title="Discard active workout?"
+				description="All unsaved sets logged in this active session will be permanently removed."
+				confirmLabel="Discard Workout"
+				cancelLabel="Keep Lifting"
+				onCancel={() => setConfirmDiscard(false)}
+				onConfirm={handleDiscardWorkout}
+			/>
 		</div>
 	);
 }

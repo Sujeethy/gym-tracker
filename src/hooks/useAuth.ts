@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { clearMeta, getMeta, LOCAL_USER_ID, setMeta } from '../lib/db';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { migrateLocalDataToUser } from '../lib/sync';
 
 export interface AuthState {
 	loading: boolean;
@@ -128,6 +129,7 @@ export function useAuth(): AuthState {
 			setError(authErr?.message ?? 'Sign-in failed');
 			return false;
 		}
+		await migrateLocalDataToUser(data.user.id);
 		await Promise.all([
 			setMeta(META_USER_ID, data.user.id),
 			setMeta(META_EMAIL, data.user.email ?? rawEmail.trim()),
@@ -158,6 +160,7 @@ export function useAuth(): AuthState {
 				return { ok: false };
 			}
 			if (data.session?.user) {
+				await migrateLocalDataToUser(data.session.user.id);
 				await Promise.all([
 					setMeta(META_USER_ID, data.session.user.id),
 					setMeta(META_EMAIL, data.session.user.email ?? rawEmail.trim()),

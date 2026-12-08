@@ -17,6 +17,7 @@ import { enqueueMutation } from '../../lib/sync';
 import type { Split, SplitExercise } from '../../types/domain';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
 import { SplitTransferModal } from './SplitTransferModal';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface SplitsScreenProps {
 	userId: string;
@@ -56,6 +57,8 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 	const [confirmReplaceProgram, setConfirmReplaceProgram] = useState(false);
 	const [showTransferModal, setShowTransferModal] = useState(false);
 	const [transferBanner, setTransferBanner] = useState<string | null>(null);
+	const [pendingDeleteSplit, setPendingDeleteSplit] = useState<Split | null>(null);
+	const [pendingDeleteExercise, setPendingDeleteExercise] = useState<SplitExercise | null>(null);
 
 	const activeSplit =
 		splits.find((s) => s.id === selectedSplitId) ?? splits[0] ?? null;
@@ -319,9 +322,9 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 											</button>
 											<button
 												type="button"
-												onClick={() => void handleArchiveSplit(activeSplit)}
+												onClick={() => setPendingDeleteSplit(activeSplit)}
 												className="p-2 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-zinc-800"
-												aria-label="Archive split"
+												aria-label="Delete split"
 											>
 												<Trash2 className="w-4 h-4" />
 											</button>
@@ -388,7 +391,7 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 												</button>
 												<button
 													type="button"
-													onClick={() => void handleDeleteExercise(ex)}
+													onClick={() => setPendingDeleteExercise(ex)}
 													className="p-2 rounded-lg text-zinc-400 hover:text-red-400"
 													aria-label="Delete exercise"
 												>
@@ -482,6 +485,34 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 					}}
 				/>
 			)}
+
+			<ConfirmDialog
+				open={Boolean(pendingDeleteSplit)}
+				title={`Delete split "${pendingDeleteSplit?.name ?? ''}"?`}
+				description="This removes the split from your active list. Your past workout logs and weights progress stay safe."
+				confirmLabel="Delete Split"
+				onCancel={() => setPendingDeleteSplit(null)}
+				onConfirm={async () => {
+					if (pendingDeleteSplit) {
+						await handleArchiveSplit(pendingDeleteSplit);
+					}
+					setPendingDeleteSplit(null);
+				}}
+			/>
+
+			<ConfirmDialog
+				open={Boolean(pendingDeleteExercise)}
+				title={`Delete "${pendingDeleteExercise?.name ?? ''}"?`}
+				description={`Remove this exercise from ${activeSplit?.name ?? 'this split'}? Past workout logs stay safe.`}
+				confirmLabel="Delete Exercise"
+				onCancel={() => setPendingDeleteExercise(null)}
+				onConfirm={async () => {
+					if (pendingDeleteExercise) {
+						await handleDeleteExercise(pendingDeleteExercise);
+					}
+					setPendingDeleteExercise(null);
+				}}
+			/>
 		</div>
 	);
 }

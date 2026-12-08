@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Dumbbell, HardDrive, Loader2, LogIn, UserPlus } from 'lucide-react';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { Database, Dumbbell, HardDrive, Loader2, LogIn, UserPlus } from 'lucide-react';
+import { isConfiguredFromStorage, isSupabaseConfigured } from '../../lib/supabase';
 import type { AuthState } from '../../hooks/useAuth';
+import { SupabaseSetupModal } from './SupabaseSetupModal';
 
 interface AuthGateProps {
 	auth: AuthState;
@@ -13,6 +14,7 @@ export function AuthGate({ auth }: AuthGateProps) {
 	const [password, setPassword] = useState('');
 	const [submitting, setSubmitting] = useState(false);
 	const [infoMsg, setInfoMsg] = useState<string | null>(null);
+	const [showSetup, setShowSetup] = useState(false);
 
 	async function handleSubmit(e: FormEvent) {
 		e.preventDefault();
@@ -137,15 +139,37 @@ export function AuthGate({ auth }: AuthGateProps) {
 								</>
 							)}
 						</button>
+
+						{isConfiguredFromStorage && (
+							<button
+								type="button"
+								onClick={() => setShowSetup(true)}
+								className="w-full text-center text-xs text-zinc-400 hover:text-emerald-400"
+							>
+								Change Supabase Project Keys
+							</button>
+						)}
 					</form>
 				) : (
-					<div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 text-xs text-amber-200 space-y-1.5">
-						<p className="font-semibold">Supabase env keys not set yet</p>
-						<p className="text-amber-200/80">
-							Add <code className="text-amber-100">VITE_SUPABASE_URL</code> and{' '}
-							<code className="text-amber-100">VITE_SUPABASE_PUBLISHABLE_KEY</code> in{' '}
-							<code>.env</code> to enable cloud sync, or start in offline local mode below.
-						</p>
+					<div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+						<div className="space-y-1">
+							<p className="text-sm font-semibold text-zinc-100">
+								Want Cloud Sync Across Devices?
+							</p>
+							<p className="text-xs text-zinc-400">
+								Paste your Supabase Project URL and Publishable Key right here, or
+								start in offline local mode below. Your local logs migrate
+								automatically when you sign in later.
+							</p>
+						</div>
+						<button
+							type="button"
+							onClick={() => setShowSetup(true)}
+							className="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold inline-flex items-center justify-center gap-2 transition"
+						>
+							<Database className="w-4 h-4" />
+							Configure Supabase Keys
+						</button>
 					</div>
 				)}
 
@@ -158,6 +182,8 @@ export function AuthGate({ auth }: AuthGateProps) {
 					Continue Offline (Device Only)
 				</button>
 			</div>
+
+			<SupabaseSetupModal open={showSetup} onClose={() => setShowSetup(false)} />
 		</div>
 	);
 }
