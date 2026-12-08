@@ -10,7 +10,8 @@ import {
 	Sparkles,
 	Trash2,
 } from 'lucide-react';
-import { buildStarterSplitsSeed, db } from '../../lib/db';
+import { db } from '../../lib/db';
+import { loadMyProgramIntoDb } from '../../lib/programLoader';
 import { enqueueMutation } from '../../lib/sync';
 import type { Split, SplitExercise } from '../../types/domain';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
@@ -50,6 +51,7 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 	const [addingToSplit, setAddingToSplit] = useState<Split | null>(null);
 	const [renamingSplit, setRenamingSplit] = useState<Split | null>(null);
 	const [renameValue, setRenameValue] = useState('');
+	const [confirmReplaceProgram, setConfirmReplaceProgram] = useState(false);
 
 	const activeSplit =
 		splits.find((s) => s.id === selectedSplitId) ?? splits[0] ?? null;
@@ -60,20 +62,12 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 				.sort((a, b) => a.sort_order - b.sort_order)
 		: [];
 
-	async function handleSeedStarter() {
-		const startOrder = splits.length;
-		const seed = buildStarterSplitsSeed(userId, startOrder);
-		await db.transaction('rw', db.splits, db.splitExercises, db.syncQueue, async () => {
-			await db.splits.bulkPut(seed.splits);
-			await db.splitExercises.bulkPut(seed.exercises);
-			for (const s of seed.splits) {
-				await enqueueMutation('upsert', 'splits', s.id, { ...s });
-			}
-			for (const ex of seed.exercises) {
-				await enqueueMutation('upsert', 'split_exercises', ex.id, { ...ex });
-			}
+	async function handleLoadMyProgram(replaceExisting: boolean) {
+		const firstId = await loadMyProgramIntoDb(userId, {
+			replaceExistingSplits: replaceExisting,
 		});
-		if (seed.splits[0]) setSelectedSplitId(seed.splits[0].id);
+		if (firstId) setSelectedSplitId(firstId);
+		setConfirmReplaceProgram(false);
 		onTriggerSync();
 	}
 
@@ -226,17 +220,17 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 					<div className="space-y-1">
 						<h2 className="font-semibold text-base">No Splits Configured Yet</h2>
 						<p className="text-xs text-zinc-400">
-							Load a balanced Push / Pull / Legs routine with pre-configured rest targets
-							and swap backups, or create your own split above.
+							Load your 5-day program (Days 1, 2, 4, 5, 6) with your latest logged
+							weights, rest targets &amp; swap backups, or create a split above.
 						</p>
 					</div>
 					<button
 						type="button"
-						onClick={() => void handleSeedStarter()}
+						onClick={() => void handleLoadMyProgram(false)}
 						className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold inline-flex items-center justify-center gap-2 transition"
 					>
 						<Sparkles className="w-4 h-4" />
-						Load Starter PPL Splits
+						Load My 5-Day Program (with Latest Logs)
 					</button>
 				</div>
 			) : (
@@ -403,13 +397,38 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 								Add Exercise to {activeSplit.name}
 							</button>
 
-							<button
-								type="button"
-								onClick={() => void handleSeedStarter()}
-								className="w-full py-2.5 text-xs text-zinc-500 hover:text-zinc-300 transition"
-							>
-								+ Seed Starter PPL Splits
-							</button>
+							{confirmReplaceProgram ? (
+								<div className="bg-zinc-900 border border-amber-500/40 rounded-2xl p-3.5 space-y-2.5">
+									<p className="text-xs text-amber-200">
+										Archive current splits and load your 5-day program (Days 1, 2, 4, 5, 6)
+										with baseline logs?
+									</p>
+									<div className="flex gap-2">
+										<button
+											type="button"
+											onClick={() => setConfirmReplaceProgram(false)}
+											className="flex-1 h-9 rounded-lg bg-zinc-800 text-xs font-medium"
+										>
+											Cancel
+										</button>
+										<button
+											type="button"
+											onClick={() => void handleLoadMyProgram(true)}
+											className="flex-1 h-9 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold"
+										>
+											Replace Splits
+										</button>
+									</div>
+								</div>
+							) : (
+								<button
+									type="button"
+									onClick={() => setConfirmReplaceProgram(true)}
+									className="w-full py-2.5 text-xs text-zinc-500 hover:text-zinc-300 transition"
+								>
+									Replace with My 5-Day Program (with Latest Logs)
+								</button>
+							)}
 						</div>
 					)}
 				</>

@@ -10,11 +10,8 @@ import {
 	Trash2,
 } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
-import {
-	buildStarterSplitsSeed,
-	db,
-	getLastSetsForExercise,
-} from '../../lib/db';
+import { db, getLastSetsForExercise } from '../../lib/db';
+import { loadMyProgramIntoDb } from '../../lib/programLoader';
 import { computeElapsedSec, computeSessionSummary, formatMmSs } from '../../lib/restMath';
 import { enqueueMutation } from '../../lib/sync';
 import { useRestTimer } from '../../hooks/useRestTimer';
@@ -176,18 +173,8 @@ export function WorkoutScreen({
 		await db.activeSession.put(session);
 	}
 
-	async function handleSeedStarter() {
-		const seed = buildStarterSplitsSeed(userId, 0);
-		await db.transaction('rw', db.splits, db.splitExercises, db.syncQueue, async () => {
-			await db.splits.bulkPut(seed.splits);
-			await db.splitExercises.bulkPut(seed.exercises);
-			for (const s of seed.splits) {
-				await enqueueMutation('upsert', 'splits', s.id, { ...s });
-			}
-			for (const ex of seed.exercises) {
-				await enqueueMutation('upsert', 'split_exercises', ex.id, { ...ex });
-			}
-		});
+	async function handleLoadMyProgram() {
+		await loadMyProgramIntoDb(userId);
 		onTriggerSync();
 	}
 
@@ -454,18 +441,18 @@ export function WorkoutScreen({
 						<div className="space-y-1">
 							<h2 className="font-semibold text-base">Ready to Lift?</h2>
 							<p className="text-xs text-zinc-400">
-								Load starter Push / Pull / Legs splits immediately or build your own
-								routine in the Splits tab.
+								Load your 5-day split (Days 1, 2, 4, 5, 6) with your latest logged
+								weights &amp; reps, or build splits manually.
 							</p>
 						</div>
 						<div className="space-y-2">
 							<button
 								type="button"
-								onClick={() => void handleSeedStarter()}
+								onClick={() => void handleLoadMyProgram()}
 								className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold inline-flex items-center justify-center gap-2 transition"
 							>
 								<Sparkles className="w-4 h-4" />
-								Load Starter PPL Splits
+								Load My 5-Day Program (with Latest Logs)
 							</button>
 							<button
 								type="button"
