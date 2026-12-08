@@ -1,0 +1,83 @@
+import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { AppShell } from './components/layout/AppShell';
+import { AuthGate } from './components/layout/AuthGate';
+import { HistoryAiScreen } from './components/history/HistoryAiScreen';
+import { SplitsScreen } from './components/splits/SplitsScreen';
+import { WorkoutScreen } from './components/workout/WorkoutScreen';
+import { useAuth } from './hooks/useAuth';
+import { useSyncStatus } from './hooks/useSyncStatus';
+import { useWakeLock } from './hooks/useWakeLock';
+import type { AppTab } from './types/domain';
+
+export function App() {
+	const auth = useAuth();
+	const { status: syncStatus, syncNow, dismissBanner } = useSyncStatus(
+		auth.userId,
+		auth.isLocalOnly
+	);
+
+	const [activeTab, setActiveTab] = useState<AppTab>('workout');
+	const [hasActiveWorkout, setHasActiveWorkout] = useState(false);
+	const [hasRestBar, setHasRestBar] = useState(false);
+
+	const wakeLock = useWakeLock(hasActiveWorkout);
+
+	if (auth.loading) {
+		return (
+			<div className="min-h-dvh bg-zinc-950 text-zinc-400 flex items-center justify-center">
+				<Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
+			</div>
+		);
+	}
+
+	if (!auth.userId) {
+		return <AuthGate auth={auth} />;
+	}
+
+	return (
+		<AppShell
+			activeTab={activeTab}
+			onSelectTab={setActiveTab}
+			syncStatus={syncStatus}
+			onSyncNow={() => void syncNow({ pull: true })}
+			onDismissBanner={dismissBanner}
+			hasStickyBar={activeTab === 'workout' && hasRestBar}
+			wakeLock={{
+				supported: wakeLock.supported,
+				active: wakeLock.active,
+				enabled: wakeLock.enabled,
+				hasActiveWorkout,
+				toggle: wakeLock.toggle,
+			}}
+		>
+			{activeTab === 'workout' && (
+				<WorkoutScreen
+					userId={auth.userId}
+					onGoToSplits={() => setActiveTab('splits')}
+					onTriggerSync={() => void syncNow({ pull: false })}
+					onRestBarVisibleChange={setHasRestBar}
+					onActiveWorkoutChange={setHasActiveWorkout}
+				/>
+			)}
+
+			{activeTab === 'splits' && (
+				<SplitsScreen
+					userId={auth.userId}
+					onTriggerSync={() => void syncNow({ pull: false })}
+				/>
+			)}
+
+			{activeTab === 'history' && (
+				<HistoryAiScreen
+					auth={auth}
+					syncStatus={syncStatus}
+					onSyncNow={() => syncNow({ pull: true })}
+					onTriggerSync={() => void syncNow({ pull: false })}
+				/>
+			)}
+		</AppShell>
+	);
+}
+
+export default App;

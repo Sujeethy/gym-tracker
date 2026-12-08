@@ -1,0 +1,296 @@
+import { db, setMeta } from './db';
+import { isSupabaseConfigured, supabase } from './supabase';
+import type {
+	Split,
+	SplitExercise,
+	SyncOp,
+	SyncQueueItem,
+	SyncTable,
+	WorkoutSession,
+	WorkoutSet,
+} from '../types/domain';
+
+export interface FlushResult {
+	status: 'synced' | 'offline' | 'db_paused' | 'local_only';
+	syncedCount: number;
+	pendingCount: number;
+	message: string | null;
+}
+
+const TABLE_PRIORITY: Record<SyncTable, number> = {
+	splits: 0,
+	split_exercises: 1,
+	workout_sessions: 2,
+	workout_sets: 3,
+};
+
+export function isPausedOrNetworkError(err: unknown): boolean {
+	if (!navigator.onLine) return true;
+	if (!err || typeof err !== 'object') return false;
+
+	const maybeObj = err as { status?: number; code?: string; message?: string; details?: string };
+	const status = maybeObj.status;
+	if (status === 503 || status === 504 || status === 520 || status === 540 || status === 0) {
+		return true;
+	}
+
+	const text = `${maybeObj.message ?? ''} ${maybeObj.details ?? ''} ${maybeObj.code ?? ''}`.toLowerCase();
+	return (
+		text.includes('failed to fetch') ||
+		text.includes('networkerror') ||
+		text.includes('network request failed') ||
+		text.includes('fetch') && text.includes('error') ||
+		text.includes('paused') ||
+		text.includes('timeout') ||
+		text.includes('econnrefused') ||
+		text.includes('503') ||
+		text.includes('540')
+	);
+}
+
+export function formatSyncError(err: unknown): string {
+	if (!err || typeof err !== 'object') return 'Unknown sync error';
+	const e = err as { message?: string; status?: number };
+	if (e.status === 503 || e.status === 540) {
+		return 'Supabase project appears paused or unavailable (HTTP ' + e.status + '). Data is safe locally.';
+	}
+	return e.message || 'Failed to reach Supabase. Data is safe locally.';
+}
+
+export async function enqueueMutation(
+	op: SyncOp,
+	table: SyncTable,
+	recordId: string,
+	payload: Record<string, unknown>
+): Promise<void> {
+	// Coalesce pending upsert on same table + recordId if already queued
+	const existing = await db.syncQueue
+		.where('table')
+		.equals(table)
+		.and((item) => item.recordId === recordId)
+		.toArray();
+
+	if (existing.length > 0 && op === 'upsert') {
+		const latest = existing[existing.length - 1];
+		if (latest.op === 'upsert' && latest.seq !== undefined) {
+			await db.syncQueue.update(latest.seq, {
+				payload,
+				createdAt: Date.now(),
+			});
+			return;
+		}
+	}
+
+	if (op === 'delete') {
+		const seqsToDelete = existing
+			.map((i) => i.seq)
+			.filter((s): s is number => s !== undefined);
+		if (seqsToDelete.length > 0) {
+			await db.syncQueue.bulkDelete(seqsToDelete);
+		}
+	}
+
+	await db.syncQueue.add({
+		op,
+		table,
+		recordId,
+		payload,
+		createdAt: Date.now(),
+		retries: 0,
+	});
+}
+
+let flushInFlight: Promise<FlushResult> | null = null;
+
+export async function flushSyncQueue(userId: string | null, isLocalOnly: boolean): Promise<FlushResult> {
+	if (flushInFlight) return flushInFlight;
+	flushInFlight = runFlush(userId, isLocalOnly).finally(() => {
+		flushInFlight = null;
+	});
+	return flushInFlight;
+}
+
+async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<FlushResult> {
+	const pending = await db.syncQueue.orderBy('seq').toArray();
+
+	if (isLocalOnly || !isSupabaseConfigured || !supabase || !userId) {
+		return {
+			status: 'local_only',
+			syncedCount: 0,
+			pendingCount: pending.length,
+			message: null,
+		};
+	}
+
+	if (!navigator.onLine) {
+		return {
+			status: 'offline',
+			syncedCount: 0,
+			pendingCount: pending.length,
+			message: 'Device is offline. Changes are saved in IndexedDB.',
+		};
+	}
+
+	if (pending.length === 0) {
+		const nowIso = new Date().toISOString();
+		await setMeta('lastSyncedAt', nowIso);
+		return {
+			status: 'synced',
+			syncedCount: 0,
+			pendingCount: 0,
+			message: null,
+		};
+	}
+
+	// Sort parent records before children, preserving seq order within the same table
+	const sorted: SyncQueueItem[] = [...pending].sort((a, b) => {
+		const prioDiff = TABLE_PRIORITY[a.table] - TABLE_PRIORITY[b.table];
+		if (prioDiff !== 0) return prioDiff;
+		return (a.seq ?? 0) - (b.seq ?? 0);
+	});
+
+	let syncedCount = 0;
+
+	for (const item of sorted) {
+		try {
+			if (item.op === 'upsert') {
+				const syncedAt =
+					item.table === 'workout_sessions' ? new Date().toISOString() : undefined;
+				const payloadWithUser: Record<string, unknown> = {
+					...item.payload,
+					user_id: userId,
+					...(syncedAt ? { synced_at: syncedAt } : {}),
+				};
+
+				const { error } = await supabase
+					.from(item.table)
+					.upsert(payloadWithUser, { onConflict: 'id' });
+
+				if (error) throw error;
+
+				if (item.table === 'workout_sessions' && syncedAt) {
+					await db.workoutSessions.update(item.recordId, {
+						synced_at: syncedAt,
+					});
+				}
+			} else {
+				const { error } = await supabase
+					.from(item.table)
+					.delete()
+					.eq('id', item.recordId)
+					.eq('user_id', userId);
+
+				if (error) throw error;
+			}
+
+			if (item.seq !== undefined) {
+				await db.syncQueue.delete(item.seq);
+			}
+			syncedCount += 1;
+		} catch (err) {
+			const msg = formatSyncError(err);
+			if (item.seq !== undefined) {
+				await db.syncQueue.update(item.seq, {
+					retries: item.retries + 1,
+					lastError: msg,
+				});
+			}
+
+			const remaining = await db.syncQueue.count();
+			const offlineOrPaused = isPausedOrNetworkError(err);
+			return {
+				status: !navigator.onLine ? 'offline' : offlineOrPaused ? 'db_paused' : 'db_paused',
+				syncedCount,
+				pendingCount: remaining,
+				message: msg,
+			};
+		}
+	}
+
+	const nowIso = new Date().toISOString();
+	await setMeta('lastSyncedAt', nowIso);
+
+	return {
+		status: 'synced',
+		syncedCount,
+		pendingCount: 0,
+		message: null,
+	};
+}
+
+export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; error?: string }> {
+	if (!isSupabaseConfigured || !supabase || !navigator.onLine) {
+		return { ok: false, error: 'Offline or Supabase not configured' };
+	}
+
+	try {
+		const pending = await db.syncQueue.toArray();
+		const pendingIds = new Set(pending.map((p) => `${p.table}:${p.recordId}`));
+
+		const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+
+		const [splitsRes, exercisesRes, sessionsRes, setsRes] = await Promise.all([
+			supabase.from('splits').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+			supabase.from('split_exercises').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+			supabase
+				.from('workout_sessions')
+				.select('*')
+				.eq('user_id', userId)
+				.gte('started_at', cutoffIso)
+				.order('started_at', { ascending: false }),
+			supabase
+				.from('workout_sets')
+				.select('*')
+				.eq('user_id', userId)
+				.gte('completed_at', cutoffIso)
+				.order('completed_at', { ascending: true }),
+		]);
+
+		if (splitsRes.error) throw splitsRes.error;
+		if (exercisesRes.error) throw exercisesRes.error;
+		if (sessionsRes.error) throw sessionsRes.error;
+		if (setsRes.error) throw setsRes.error;
+
+		await db.transaction(
+			'rw',
+			db.splits,
+			db.splitExercises,
+			db.workoutSessions,
+			db.workoutSets,
+			async () => {
+				const remoteSplits = ((splitsRes.data ?? []) as Split[]).filter(
+					(row) => !pendingIds.has(`splits:${row.id}`)
+				);
+				if (remoteSplits.length > 0) {
+					await db.splits.bulkPut(remoteSplits);
+				}
+
+				const remoteExercises = ((exercisesRes.data ?? []) as SplitExercise[]).filter(
+					(row) => !pendingIds.has(`split_exercises:${row.id}`)
+				);
+				if (remoteExercises.length > 0) {
+					await db.splitExercises.bulkPut(remoteExercises);
+				}
+
+				const remoteSessions = ((sessionsRes.data ?? []) as WorkoutSession[]).filter(
+					(row) => !pendingIds.has(`workout_sessions:${row.id}`)
+				);
+				if (remoteSessions.length > 0) {
+					await db.workoutSessions.bulkPut(remoteSessions);
+				}
+
+				const remoteSets = ((setsRes.data ?? []) as WorkoutSet[]).filter(
+					(row) => !pendingIds.has(`workout_sets:${row.id}`)
+				);
+				if (remoteSets.length > 0) {
+					await db.workoutSets.bulkPut(remoteSets);
+				}
+			}
+		);
+
+		await setMeta('lastSyncedAt', new Date().toISOString());
+		return { ok: true };
+	} catch (err) {
+		return { ok: false, error: formatSyncError(err) };
+	}
+}

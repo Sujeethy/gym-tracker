@@ -1,0 +1,145 @@
+import { useState } from 'react';
+import { CheckCircle2, Clock, Dumbbell, Flame, X } from 'lucide-react';
+import { computeSessionSummary, formatHumanDuration } from '../../lib/restMath';
+import type { ActiveWorkoutSession } from '../../types/domain';
+
+interface SessionSummaryModalProps {
+	session: ActiveWorkoutSession;
+	onClose: () => void;
+	onConfirmFinish: (sessionNote: string) => Promise<void>;
+}
+
+export function SessionSummaryModal({
+	session,
+	onClose,
+	onConfirmFinish,
+}: SessionSummaryModalProps) {
+	const [sessionNote, setSessionNote] = useState('');
+	const [saving, setSaving] = useState(false);
+	const [endedAtIso] = useState(() => new Date().toISOString());
+
+	const summary = computeSessionSummary(
+		session.startedAt,
+		endedAtIso,
+		session.exercises
+	);
+
+	async function handleFinish() {
+		setSaving(true);
+		await onConfirmFinish(sessionNote.trim());
+		setSaving(false);
+	}
+
+	return (
+		<div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+			<div className="w-full max-w-lg bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 pb-safe">
+				<div className="flex items-start justify-between">
+					<div>
+						<span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+							Workout Complete
+						</span>
+						<h2 className="text-xl font-bold mt-0.5">{session.splitName}</h2>
+					</div>
+					<button
+						type="button"
+						onClick={onClose}
+						className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-300"
+						aria-label="Back to workout"
+					>
+						<X className="w-5 h-5" />
+					</button>
+				</div>
+
+				<div className="grid grid-cols-2 gap-3 tabular-nums">
+					<div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5">
+						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
+							<Clock className="w-3.5 h-3.5 text-emerald-400" />
+							Total Duration
+						</div>
+						<div className="text-2xl font-bold mt-1">
+							{formatHumanDuration(summary.totalDurationSec)}
+						</div>
+					</div>
+
+					<div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5">
+						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
+							<Dumbbell className="w-3.5 h-3.5 text-emerald-400" />
+							Total Volume
+						</div>
+						<div className="text-2xl font-bold mt-1">
+							{summary.totalVolumeKg.toLocaleString()} kg
+						</div>
+					</div>
+
+					<div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5">
+						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
+							<CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+							Sets Logged
+						</div>
+						<div className="text-2xl font-bold mt-1">{summary.completedSetsCount}</div>
+					</div>
+
+					<div
+						className={`border rounded-2xl p-3.5 ${
+							summary.totalRestDriftSec > 120
+								? 'bg-red-950/40 border-red-500/40'
+								: 'bg-zinc-950 border-zinc-800'
+						}`}
+					>
+						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
+							<Flame
+								className={`w-3.5 h-3.5 ${
+									summary.totalRestDriftSec > 120
+										? 'text-red-400'
+										: 'text-amber-400'
+								}`}
+							/>
+							Extra Rest Drift
+						</div>
+						<div className="text-xl font-bold mt-1">
+							{summary.totalRestDriftSec > 0
+								? `+${formatHumanDuration(summary.totalRestDriftSec)} over`
+								: '0s (On Target)'}
+						</div>
+					</div>
+				</div>
+
+				<div>
+					<label className="block text-xs font-medium text-zinc-400 mb-1.5">
+						Session Note (optional)
+					</label>
+					<input
+						type="text"
+						value={sessionNote}
+						onChange={(e) => setSessionNote(e.target.value)}
+						placeholder="Energy level, PRs, aches..."
+						className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm focus:outline-none focus:border-emerald-500"
+					/>
+				</div>
+
+				<div className="flex gap-2.5">
+					<button
+						type="button"
+						onClick={onClose}
+						className="flex-1 h-12 rounded-xl bg-zinc-800 text-zinc-200 font-semibold"
+					>
+						Keep Lifting
+					</button>
+					<button
+						type="button"
+						disabled={saving || summary.completedSetsCount === 0}
+						onClick={() => void handleFinish()}
+						className="flex-1 h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold disabled:opacity-40"
+					>
+						{saving ? 'Saving…' : 'Save & Sync'}
+					</button>
+				</div>
+				{summary.completedSetsCount === 0 && (
+					<p className="text-xs text-amber-400 text-center">
+						Complete at least 1 set before saving this workout.
+					</p>
+				)}
+			</div>
+		</div>
+	);
+}

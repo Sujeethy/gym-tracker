@@ -1,0 +1,263 @@
+import { useState } from 'react';
+import {
+	ArrowLeftRight,
+	Check,
+	Clock,
+	MessageSquare,
+	Minus,
+	Plus,
+} from 'lucide-react';
+import type { ActiveExerciseDraft, ActiveSetDraft } from '../../types/domain';
+
+interface ExerciseCardProps {
+	exercise: ActiveExerciseDraft;
+	onOpenSwap: () => void;
+	onUpdateSet: (setId: string, patch: Partial<ActiveSetDraft>) => void;
+	onToggleCompleteSet: (setId: string) => void;
+	onAddSet: () => void;
+}
+
+export function ExerciseCard({
+	exercise,
+	onOpenSwap,
+	onUpdateSet,
+	onToggleCompleteSet,
+	onAddSet,
+}: ExerciseCardProps) {
+	const [expandedNoteSetId, setExpandedNoteSetId] = useState<string | null>(null);
+	const completedCount = exercise.sets.filter((s) => s.completed).length;
+
+	return (
+		<section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 space-y-3">
+			{/* Card Header */}
+			<div className="flex items-start justify-between gap-2">
+				<div className="min-w-0">
+					<h3 className="font-bold text-base leading-snug text-zinc-50">
+						{exercise.exerciseName}
+					</h3>
+					<div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-zinc-400 tabular-nums">
+						<span>
+							Target: {exercise.targetSets} × {exercise.targetRepRange}
+						</span>
+						<span className="inline-flex items-center gap-1">
+							<Clock className="w-3 h-3 text-emerald-400" />
+							{exercise.targetRestSec}s
+						</span>
+						<span className="text-emerald-400 font-medium">
+							{completedCount}/{exercise.sets.length} done
+						</span>
+					</div>
+					{exercise.swappedFor && (
+						<p className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-200">
+							Swapped from {exercise.swappedFor}
+							{exercise.swapReason ? ` • ${exercise.swapReason}` : ''}
+						</p>
+					)}
+					{exercise.notes && (
+						<p className="mt-1 text-xs text-zinc-500">{exercise.notes}</p>
+					)}
+				</div>
+
+				<button
+					type="button"
+					onClick={onOpenSwap}
+					className="h-9 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition"
+				>
+					<ArrowLeftRight className="w-3.5 h-3.5 text-emerald-400" />
+					Swap
+				</button>
+			</div>
+
+			{/* Set Rows */}
+			<div className="space-y-2">
+				{exercise.sets.map((s) => {
+					const showNote = expandedNoteSetId === s.id || s.note.trim().length > 0;
+					return (
+						<div
+							key={s.id}
+							className={`rounded-xl border p-2.5 space-y-2 transition ${
+								s.completed
+									? 'bg-emerald-950/25 border-emerald-500/40'
+									: 'bg-zinc-950/70 border-zinc-800/90'
+							}`}
+						>
+							<div className="flex items-center justify-between gap-2 text-xs">
+								<div className="flex items-center gap-2 min-w-0">
+									<span className="w-6 h-6 rounded-md bg-zinc-800 text-zinc-200 font-bold flex items-center justify-center tabular-nums">
+										{s.setNumber}
+									</span>
+									{s.lastWeightKg !== null && s.lastReps !== null ? (
+										<span className="text-zinc-500 tabular-nums truncate">
+											Last: {s.lastWeightKg}×{s.lastReps}
+										</span>
+									) : (
+										<span className="text-zinc-600">No prior log</span>
+									)}
+									{s.actualRestSec !== null && (
+										<span className="text-zinc-400 tabular-nums">
+											• Rest {s.actualRestSec}s
+										</span>
+									)}
+								</div>
+
+								<button
+									type="button"
+									onClick={() =>
+										setExpandedNoteSetId(expandedNoteSetId === s.id ? null : s.id)
+									}
+									className="p-1 text-zinc-500 hover:text-zinc-200"
+									aria-label="Toggle set note"
+								>
+									<MessageSquare className="w-3.5 h-3.5" />
+								</button>
+							</div>
+
+							<div className="flex items-center gap-2">
+								{/* Weight Stepper */}
+								<div className="flex-1 min-w-0">
+									<div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">
+										Weight (kg)
+									</div>
+									<div className="flex items-center h-11 rounded-xl bg-zinc-900 border border-zinc-800 overflow-hidden">
+										<button
+											type="button"
+											onClick={() =>
+												onUpdateSet(s.id, {
+													weightKg: Math.max(0, Math.round((s.weightKg - 2.5) * 10) / 10),
+												})
+											}
+											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											aria-label="Decrease weight"
+										>
+											<Minus className="w-3.5 h-3.5" />
+										</button>
+										<input
+											type="number"
+											inputMode="decimal"
+											step="0.5"
+											value={s.weightKg}
+											onChange={(e) =>
+												onUpdateSet(s.id, {
+													weightKg: Math.max(0, Number(e.target.value) || 0),
+												})
+											}
+											className="w-full min-w-0 bg-transparent text-center text-base font-bold tabular-nums text-zinc-50 focus:outline-none"
+										/>
+										<button
+											type="button"
+											onClick={() =>
+												onUpdateSet(s.id, {
+													weightKg: Math.round((s.weightKg + 2.5) * 10) / 10,
+												})
+											}
+											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											aria-label="Increase weight"
+										>
+											<Plus className="w-3.5 h-3.5" />
+										</button>
+									</div>
+								</div>
+
+								{/* Reps Stepper */}
+								<div className="flex-1 min-w-0">
+									<div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">
+										Reps
+									</div>
+									<div className="flex items-center h-11 rounded-xl bg-zinc-900 border border-zinc-800 overflow-hidden">
+										<button
+											type="button"
+											onClick={() =>
+												onUpdateSet(s.id, {
+													reps: Math.max(0, s.reps - 1),
+												})
+											}
+											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											aria-label="Decrease reps"
+										>
+											<Minus className="w-3.5 h-3.5" />
+										</button>
+										<input
+											type="number"
+											inputMode="numeric"
+											value={s.reps}
+											onChange={(e) =>
+												onUpdateSet(s.id, {
+													reps: Math.max(0, Math.round(Number(e.target.value) || 0)),
+												})
+											}
+											className="w-full min-w-0 bg-transparent text-center text-base font-bold tabular-nums text-zinc-50 focus:outline-none"
+										/>
+										<button
+											type="button"
+											onClick={() =>
+												onUpdateSet(s.id, {
+													reps: s.reps + 1,
+												})
+											}
+											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											aria-label="Increase reps"
+										>
+											<Plus className="w-3.5 h-3.5" />
+										</button>
+									</div>
+								</div>
+
+								{/* Big Thumb-Friendly Complete Button */}
+								<div className="pt-4 shrink-0">
+									<button
+										type="button"
+										onClick={() => onToggleCompleteSet(s.id)}
+										aria-label={s.completed ? 'Mark set incomplete' : 'Complete set'}
+										className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold transition active:scale-95 ${
+											s.completed
+												? 'bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/25'
+												: 'bg-zinc-800 hover:bg-emerald-500/20 text-zinc-300 border border-zinc-700'
+										}`}
+									>
+										<Check className="w-6 h-6 stroke-[2.5]" />
+									</button>
+								</div>
+							</div>
+
+							{showNote && (
+								<div className="flex gap-2 pt-1">
+									<input
+										type="number"
+										inputMode="decimal"
+										step="0.5"
+										min={0}
+										max={10}
+										placeholder="RIR"
+										value={s.rir ?? ''}
+										onChange={(e) =>
+											onUpdateSet(s.id, {
+												rir: e.target.value === '' ? null : Number(e.target.value),
+											})
+										}
+										className="w-16 h-9 px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-center tabular-nums focus:outline-none focus:border-emerald-500"
+									/>
+									<input
+										type="text"
+										placeholder="Set note (e.g., shoulder tight)"
+										value={s.note}
+										onChange={(e) => onUpdateSet(s.id, { note: e.target.value })}
+										className="flex-1 h-9 px-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs focus:outline-none focus:border-emerald-500"
+									/>
+								</div>
+							)}
+						</div>
+					);
+				})}
+			</div>
+
+			<button
+				type="button"
+				onClick={onAddSet}
+				className="w-full h-10 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300 inline-flex items-center justify-center gap-1.5 transition"
+			>
+				<Plus className="w-3.5 h-3.5 text-emerald-400" />
+				Add Set
+			</button>
+		</section>
+	);
+}
