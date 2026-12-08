@@ -147,4 +147,4 @@ export interface RecentWorkoutSummaryRow {
 	note: string | null;
 }
 
-export type AppTab = 'workout' | 'splits' | 'history';
+export type AppTab = 'workout' | 'splits' | 'progress' | 'history';

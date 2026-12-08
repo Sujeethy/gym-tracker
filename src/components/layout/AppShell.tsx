@@ -10,6 +10,7 @@ import {
 	Loader2,
 	RefreshCw,
 	Sun,
+	TrendingUp,
 	X,
 } from 'lucide-react';
 import type { AppTab, SyncStatus } from '../../types/domain';
@@ -166,9 +167,9 @@ export function AppShell({
 				{children}
 			</main>
 
-			{/* Bottom 3-Tab Thumb Navigation */}
+			{/* Bottom 4-Tab Thumb Navigation */}
 			<nav className="fixed bottom-0 inset-x-0 z-30 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
-				<div className="mx-auto max-w-lg grid grid-cols-3 h-16">
+				<div className="mx-auto max-w-lg grid grid-cols-4 h-16">
 					<TabButton
 						active={activeTab === 'workout'}
 						onClick={() => onSelectTab('workout')}
@@ -180,6 +181,12 @@ export function AppShell({
 						onClick={() => onSelectTab('splits')}
 						icon={<Layers className="w-5 h-5" />}
 						label="Splits"
+					/>
+					<TabButton
+						active={activeTab === 'progress'}
+						onClick={() => onSelectTab('progress')}
+						icon={<TrendingUp className="w-5 h-5" />}
+						label="Progress"
 					/>
 					<TabButton
 						active={activeTab === 'history'}

@@ -4,6 +4,7 @@ import {
 	ArrowDown,
 	ArrowUp,
 	Clock,
+	Download,
 	Edit3,
 	Plus,
 	RefreshCw,
@@ -15,6 +16,7 @@ import { loadMyProgramIntoDb } from '../../lib/programLoader';
 import { enqueueMutation } from '../../lib/sync';
 import type { Split, SplitExercise } from '../../types/domain';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
+import { SplitTransferModal } from './SplitTransferModal';
 
 interface SplitsScreenProps {
 	userId: string;
@@ -52,6 +54,8 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 	const [renamingSplit, setRenamingSplit] = useState<Split | null>(null);
 	const [renameValue, setRenameValue] = useState('');
 	const [confirmReplaceProgram, setConfirmReplaceProgram] = useState(false);
+	const [showTransferModal, setShowTransferModal] = useState(false);
+	const [transferBanner, setTransferBanner] = useState<string | null>(null);
 
 	const activeSplit =
 		splits.find((s) => s.id === selectedSplitId) ?? splits[0] ?? null;
@@ -183,15 +187,32 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 						Configure routines, rest targets &amp; instant swap backups
 					</p>
 				</div>
-				<button
-					type="button"
-					onClick={() => setShowAddSplit((v) => !v)}
-					className="h-10 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-xs font-semibold inline-flex items-center gap-1.5"
-				>
-					<Plus className="w-4 h-4 text-emerald-400" />
-					New Split
-				</button>
+				<div className="flex items-center gap-1.5 shrink-0">
+					<button
+						type="button"
+						onClick={() => setShowTransferModal(true)}
+						className="h-10 px-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-xs font-semibold inline-flex items-center gap-1.5"
+						title="Export or Import Splits JSON"
+					>
+						<Download className="w-3.5 h-3.5 text-emerald-400" />
+						JSON
+					</button>
+					<button
+						type="button"
+						onClick={() => setShowAddSplit((v) => !v)}
+						className="h-10 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-xs font-semibold inline-flex items-center gap-1.5"
+					>
+						<Plus className="w-4 h-4 text-emerald-400" />
+						New
+					</button>
+				</div>
 			</div>
+
+			{transferBanner && (
+				<div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2.5 text-xs font-medium text-emerald-200">
+					{transferBanner}
+				</div>
+			)}
 
 			{showAddSplit && (
 				<div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex gap-2">
@@ -443,6 +464,22 @@ export function SplitsScreen({ userId, onTriggerSync }: SplitsScreenProps) {
 						setAddingToSplit(null);
 					}}
 					onSave={handleSaveExercise}
+				/>
+			)}
+
+			{showTransferModal && (
+				<SplitTransferModal
+					userId={userId}
+					splits={splits}
+					exercises={exercises}
+					onClose={() => setShowTransferModal(false)}
+					onImported={(firstSplitId, summary) => {
+						setShowTransferModal(false);
+						if (firstSplitId) setSelectedSplitId(firstSplitId);
+						setTransferBanner(summary);
+						window.setTimeout(() => setTransferBanner(null), 4000);
+						onTriggerSync();
+					}}
 				/>
 			)}
 		</div>

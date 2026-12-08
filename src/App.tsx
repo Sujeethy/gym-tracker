@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { AuthGate } from './components/layout/AuthGate';
 import { HistoryAiScreen } from './components/history/HistoryAiScreen';
+import { ProgressScreen } from './components/progress/ProgressScreen';
 import { SplitsScreen } from './components/splits/SplitsScreen';
 import { WorkoutScreen } from './components/workout/WorkoutScreen';
 import { useAuth } from './hooks/useAuth';
@@ -67,6 +68,8 @@ export function App() {
 					onTriggerSync={() => void syncNow({ pull: false })}
 				/>
 			)}
+
+			{activeTab === 'progress' && <ProgressScreen userId={auth.userId} />}
 
 			{activeTab === 'history' && (
 				<HistoryAiScreen
