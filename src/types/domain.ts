@@ -67,6 +67,15 @@ export interface ActiveSetDraft {
 	note: string;
 }
 
+export interface ActiveWarmupDraft {
+	id: string;
+	label: string;
+	prescription: string;
+	targetRestSec: number;
+	completed: boolean;
+	completedAt: string | null;
+}
+
 export interface ActiveExerciseDraft {
 	id: string;
 	splitExerciseId: string | null;
@@ -79,6 +88,7 @@ export interface ActiveExerciseDraft {
 	notes: string;
 	swappedFor: string | null;
 	swapReason: SwapReason | null;
+	warmups?: ActiveWarmupDraft[];
 	sets: ActiveSetDraft[];
 }
 
@@ -88,6 +98,7 @@ export interface RestTimerState {
 	exerciseName: string;
 	alerted: boolean;
 	muted: boolean;
+	isWarmup?: boolean;
 }
 
 export interface ActiveWorkoutSession {

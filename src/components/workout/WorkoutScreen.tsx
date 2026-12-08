@@ -14,10 +14,12 @@ import { db, getLastSetsForExercise } from '../../lib/db';
 import { loadMyProgramIntoDb } from '../../lib/programLoader';
 import { computeElapsedSec, computeSessionSummary, formatMmSs } from '../../lib/restMath';
 import { enqueueMutation } from '../../lib/sync';
+import { parseWarmupsFromNotes } from '../../lib/warmups';
 import { useRestTimer } from '../../hooks/useRestTimer';
 import type {
 	ActiveExerciseDraft,
 	ActiveSetDraft,
+	ActiveWarmupDraft,
 	ActiveWorkoutSession,
 	Split,
 	SplitExercise,
@@ -137,20 +139,33 @@ export function WorkoutScreen({
 			.sort((a, b) => a.sort_order - b.sort_order);
 
 		const exerciseDrafts: ActiveExerciseDraft[] = await Promise.all(
-			splitExs.map(async (ex) => ({
-				id: crypto.randomUUID(),
-				splitExerciseId: ex.id,
-				exerciseName: ex.name,
-				plannedExerciseName: ex.name,
-				targetSets: ex.target_sets,
-				targetRepRange: ex.target_rep_range,
-				targetRestSec: ex.target_rest_sec,
-				backups: ex.backups,
-				notes: ex.notes,
-				swappedFor: null,
-				swapReason: null,
-				sets: await buildDraftSetsForExercise(ex.name, ex.target_sets),
-			}))
+			splitExs.map(async (ex) => {
+				const parsed = parseWarmupsFromNotes(ex.notes);
+				const warmups: ActiveWarmupDraft[] = parsed.warmups.map((w) => ({
+					id: crypto.randomUUID(),
+					label: w.label,
+					prescription: w.prescription,
+					targetRestSec: w.targetRestSec,
+					completed: false,
+					completedAt: null,
+				}));
+
+				return {
+					id: crypto.randomUUID(),
+					splitExerciseId: ex.id,
+					exerciseName: ex.name,
+					plannedExerciseName: ex.name,
+					targetSets: ex.target_sets,
+					targetRepRange: ex.target_rep_range,
+					targetRestSec: ex.target_rest_sec,
+					backups: ex.backups,
+					notes: parsed.cleanNotes,
+					swappedFor: null,
+					swapReason: null,
+					warmups,
+					sets: await buildDraftSetsForExercise(ex.name, ex.target_sets),
+				};
+			})
 		);
 
 		const session: ActiveWorkoutSession = {
@@ -212,9 +227,12 @@ export function WorkoutScreen({
 			unlockAudio();
 		}
 
-		// Silent logging: capture actual_rest_sec from running rest timer when checking off next set
+		// Silent logging: capture actual_rest_sec from running working-set rest timer
+		// (skip capturing feeler/warm-up rest onto Working Set 1 so drift stays accurate)
 		const capturedRestSec =
-			markingDone && activeSession.restTimer.startedAt !== null
+			markingDone &&
+			activeSession.restTimer.startedAt !== null &&
+			!activeSession.restTimer.isWarmup
 				? computeElapsedSec(activeSession.restTimer.startedAt, nowMs)
 				: null;
 
@@ -241,6 +259,7 @@ export function WorkoutScreen({
 					exerciseName: targetEx.exerciseName,
 					alerted: false,
 					muted: activeSession.restTimer.muted,
+					isWarmup: false,
 				}
 			: activeSession.restTimer;
 
@@ -248,6 +267,72 @@ export function WorkoutScreen({
 			...activeSession,
 			exercises: nextExercises,
 			restTimer: nextTimer,
+		});
+	}
+
+	async function handleToggleCompleteWarmup(exerciseDraftId: string, warmupId: string) {
+		if (!activeSession) return;
+		const nowMs = Date.now();
+		const nowIso = new Date(nowMs).toISOString();
+
+		const targetEx = activeSession.exercises.find((e) => e.id === exerciseDraftId);
+		const targetWarmup = (targetEx?.warmups ?? []).find((w) => w.id === warmupId);
+		if (!targetEx || !targetWarmup) return;
+
+		const markingDone = !targetWarmup.completed;
+		if (markingDone) {
+			unlockAudio();
+		}
+
+		const nextExercises = activeSession.exercises.map((ex) => {
+			if (ex.id !== exerciseDraftId) return ex;
+			return {
+				...ex,
+				warmups: (ex.warmups ?? []).map((w) =>
+					w.id === warmupId
+						? { ...w, completed: markingDone, completedAt: markingDone ? nowIso : null }
+						: w
+				),
+			};
+		});
+
+		const nextTimer = markingDone
+			? {
+					startedAt: nowMs,
+					targetSec: targetWarmup.targetRestSec,
+					exerciseName: `${targetWarmup.label} • ${targetEx.exerciseName}`,
+					alerted: false,
+					muted: activeSession.restTimer.muted,
+					isWarmup: true,
+				}
+			: activeSession.restTimer;
+
+		await db.activeSession.put({
+			...activeSession,
+			exercises: nextExercises,
+			restTimer: nextTimer,
+		});
+	}
+
+	async function handleAddFeeler(exerciseDraftId: string) {
+		if (!activeSession) return;
+		const nextExercises = activeSession.exercises.map((ex) => {
+			if (ex.id !== exerciseDraftId) return ex;
+			const existing = ex.warmups ?? [];
+			const newFeeler: ActiveWarmupDraft = {
+				id: crypto.randomUUID(),
+				label: 'Feeler',
+				prescription: 'Light feeler set',
+				targetRestSec: 60,
+				completed: false,
+				completedAt: null,
+			};
+			return { ...ex, warmups: [...existing, newFeeler] };
+		});
+
+		await db.activeSession.put({
+			...activeSession,
+			exercises: nextExercises,
 		});
 	}
 
@@ -579,6 +664,8 @@ export function WorkoutScreen({
 						onOpenSwap={() => setSwapTargetId(ex.id)}
 						onUpdateSet={(setId, patch) => void handleUpdateSet(ex.id, setId, patch)}
 						onToggleCompleteSet={(setId) => void handleToggleCompleteSet(ex.id, setId)}
+						onToggleWarmup={(warmupId) => void handleToggleCompleteWarmup(ex.id, warmupId)}
+						onAddFeeler={() => void handleAddFeeler(ex.id)}
 						onAddSet={() => void handleAddSet(ex.id)}
 					/>
 				))}

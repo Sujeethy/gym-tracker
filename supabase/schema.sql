@@ -178,7 +178,7 @@ select
   ws.split_name as split,
   wset.exercise_name as exercise,
   string_agg(
-    trim(to_char(wset.weight_kg, 'FM999999990.##')) || 'x' || wset.reps::text,
+    trim_scale(wset.weight_kg)::text || 'x' || wset.reps::text,
     '|' order by wset.set_number
   ) as sets_compact,
   max(wset.target_rest_sec)::int as target_rest_s,
