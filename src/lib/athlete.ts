@@ -1,3 +1,5 @@
+import { menuSchema } from './menu';
+import { dietDay } from './dietSchema';
 import { z } from 'zod';
 import type { WorkoutSet, WorkoutSession, ActiveExerciseDraft } from '../types/domain';
 import { dayKey } from './training';
@@ -72,6 +74,8 @@ const setup = z.object({
 	available: flag,
 });
 export const profileSchema = z.object({
+	menu: menuSchema.optional(),
+	diet: z.record(z.string().date(), dietDay).optional(),
 	name: text.optional(),
 	silent: flag.optional(),
 	battery: flag.optional(),

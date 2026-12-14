@@ -5,6 +5,7 @@ import App from './App';
 import './index.css';
 import './athlete.css';
 import './next.css';
+import './components/workout/nutrition.css';
 
 registerSW({ immediate: true });
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import type { Profile } from '../../lib/athlete';
+import { calculate, defaultDay, fmt } from '../../lib/diet';
 import { Flame, Pencil } from 'lucide-react';
 import { db } from '../../lib/db';
 import type { CheckIn } from '../../types/domain';
@@ -17,9 +19,13 @@ type Goals = Partial<Record<(typeof measures)[number][0], number>>;
 
 export function Fuel({
 	userId,
+	p,
+	meals,
 	rows,
 	check,
 }: {
+	p: Profile;
+	meals: () => void;
 	userId: string;
 	rows: CheckIn[];
 	check: () => void;
@@ -34,6 +40,9 @@ export function Fuel({
 	const [weekly, setWeekly] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const today = useToday();
+	const summary = p.menu
+		? calculate(p.diet?.[dayKey(today)] || defaultDay(today, p.diet), today, p.menu)
+		: null;
 	const recent = rows.filter(
 		(r) => r.day >= dayKey(today, weekly ? -6 : 0) && r.day <= dayKey(today)
 	);
@@ -50,6 +59,22 @@ export function Fuel({
 					Targets
 				</button>
 			</div>
+			<button className="diet-access" onClick={meals}>
+				Meal plan <span>{summary ? summary.logged + ' / 5 eaten' : 'Open'} →</span>
+			</button>
+			{summary && (
+				<div className="nut-summary">
+					<b>Planned · {fmt(summary.total[0])} kcal</b>
+					<p>
+						{fmt(summary.total[1])} g protein · {fmt(summary.total[2])} g carbs ·{' '}
+						{fmt(summary.total[3])} g fat
+					</p>
+					<p>
+						Eaten · {fmt(summary.actual[0])} kcal · {fmt(summary.actual[1])} g protein
+					</p>
+					<small>Manual check-ins below</small>
+				</div>
+			)}
 			<div className="switcher">
 				<button aria-pressed={!weekly} onClick={() => setWeekly(false)}>
 					Today

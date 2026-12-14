@@ -1,0 +1,323 @@
+.diet-start,
+.diet-access,
+.nut-date,
+.nut-actions,
+.nut-energy,
+.nut-meals h2,
+.nut-gym {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.diet-start button,
+.diet-access {
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 800;
+	border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--accent) 9%, transparent);
+	padding: 10px 14px;
+}
+.diet-access {
+	margin: 16px 0 8px;
+	justify-content: space-between;
+	width: 100%;
+}
+.nutrition,
+.nut-layout,
+.nut-overview,
+.nut-meals,
+.nut-edit,
+.nut-edit form,
+.nut-bars,
+.nut-review {
+	display: grid;
+	gap: 15px;
+	grid-template-columns: minmax(0, 1fr);
+	align-content: start;
+}
+.nutrition {
+	margin: auto;
+	max-width: 1080px;
+	padding-bottom: 28px;
+}
+.nutrition .line {
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.nutrition h1 {
+	font-size: clamp(22px, 4vw, 34px);
+	letter-spacing: -0.9px;
+	font-weight: 800;
+}
+.nutrition h2 {
+	display: flex;
+	align-items: center;
+	font-weight: 800;
+	font-size: 19px;
+	letter-spacing: -0.6px;
+}
+.nutrition .panorama {
+	background:
+		radial-gradient(
+			ellipse at 25% 0%,
+			color-mix(in srgb, var(--accent) 20%, transparent),
+			transparent 74%
+		),
+		var(--surface);
+}
+.nutrition :is(small, p),
+.nut-edit :is(small, p) {
+	display: block;
+	color: #b9bac9;
+	font-size: 12px;
+	line-height: 1.6;
+}
+.nutrition input,
+.nutrition select,
+.nut-date button {
+	font-weight: 700;
+	font-size: 13px;
+	border-radius: 10px;
+	background: #1c1d25;
+	padding: 10px 8px;
+	color: #efeef8;
+	min-height: 40px;
+	color-scheme: dark;
+	max-width: 100%;
+}
+.nut-date {
+	gap: 4px;
+	min-width: 0;
+}
+.nut-date input {
+	min-width: 0;
+	width: 134px;
+}
+.nut-date button {
+	padding: 8px;
+}
+.nut-energy {
+	font-size: 17px;
+	font-weight: 700;
+	color: var(--accent);
+	font-variant-numeric: tabular-nums;
+}
+.nut-energy strong {
+	font-family: 'Barlow Condensed', sans-serif;
+	letter-spacing: -2px;
+	color: white;
+	font-size: 54px;
+	line-height: 1;
+}
+.nut-bars {
+	gap: 10px;
+}
+.nut-bars > div {
+	--tone: #c4afff;
+}
+.nut-bars > div:nth-child(2) {
+	--tone: #61e2be;
+}
+.nut-bars > div:nth-child(3) {
+	--tone: #ffd180;
+}
+.nut-bars > div:nth-child(4) {
+	--tone: #95c9ff;
+}
+.nut-bars .line {
+	font-size: 13px;
+	color: var(--tone);
+}
+.nut-bars span {
+	color: #bdbdc9;
+	font-size: 12px;
+}
+.nut-bars strong {
+	font-size: 16px;
+	color: #fff;
+}
+.nut-track {
+	height: 8px;
+	border-radius: 6px;
+	background: #101118;
+	margin: 6px 0 2px;
+	overflow: hidden;
+}
+.nut-track div {
+	height: 100%;
+	background: var(--tone);
+	border-radius: 5px;
+	transition: width 0.3s ease;
+}
+.nutrition .nut-meals h2 svg,
+.nut-gym svg {
+	color: var(--accent);
+	flex-shrink: 0;
+}
+.nut-card .line > span {
+	color: var(--accent);
+	font-weight: 700;
+	font-size: 11px;
+	text-transform: capitalize;
+}
+.nut-card.eaten {
+	border-color: #398e7a;
+}
+.nut-card.skipped {
+	background: #131419;
+}
+.nut-card.skipped h2 {
+	text-decoration: line-through;
+	color: #b3afbd;
+}
+.nut-card details {
+	margin: 0;
+}
+.nutrition summary,
+.nut-edit summary {
+	color: #d9d4e9;
+	font-weight: 700;
+	cursor: pointer;
+	line-height: 1.6;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.nut-numbers {
+	font-variant-numeric: tabular-nums;
+	display: flex;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12px;
+	font-weight: 700;
+}
+.nut-numbers b {
+	color: #eee9ff;
+}
+.nut-numbers span:first-of-type {
+	color: #78dfc7;
+}
+.nut-numbers span:nth-of-type(2) {
+	color: #ffd487;
+}
+.nut-numbers span:last-child {
+	color: #99caff;
+}
+.nut-foods > div {
+	border-top: 1px solid #ffffff12;
+	padding: 10px 0;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.nut-foods small {
+	margin-bottom: 4px;
+}
+.nut-actions {
+	gap: 7px;
+}
+.nut-actions button {
+	flex: 1;
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	justify-content: center;
+	font-weight: 750;
+	min-height: 42px;
+	border-radius: 11px;
+	background: #292a33;
+	font-size: 13px;
+}
+.nut-actions button:last-child {
+	color: #9eeada;
+	background: #213835;
+}
+.nut-actions button[aria-pressed='true'] {
+	background: var(--accent);
+	color: #161420;
+}
+.nut-actions button:disabled {
+	opacity: 0.5;
+}
+.nut-edit .duo {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nut-edit [role='alert'],
+.nutrition [role='alert'] {
+	color: #ffc097;
+}
+.nut-edit form {
+	margin-top: 12px;
+}
+.nut-edit .checkline input {
+	width: 18px;
+	height: 18px;
+	margin: 0;
+}
+.nut-review {
+	background: #101117;
+	padding: 14px;
+	border-radius: 16px;
+}
+.nut-gym {
+	margin: 16px 0 2px;
+	padding: 6px 12px;
+	color: #d9ccfc;
+	font-size: 13px;
+}
+@media (min-width: 840px) {
+	.nut-layout {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+		gap: 24px;
+	}
+}
+@media (max-width: 839px) {
+	.nut-layout {
+		display: contents;
+	}
+	.nut-overview {
+		display: contents;
+	}
+	.nut-meals {
+		grid-row: 5;
+	}
+	.nutrition:has(> [role='alert']) .nut-meals {
+		grid-row: 6;
+	}
+}
+@media (max-width: 440px) {
+	.nutrition .surface {
+		padding: 15px;
+	}
+	.nut-date button {
+		padding: 6px;
+	}
+	.nut-date input {
+		width: 122px;
+	}
+	.nut-date svg {
+		width: 18px;
+	}
+	.nutrition h1 {
+		font-size: 21px;
+	}
+	.diet-start {
+		gap: 6px;
+	}
+	.diet-start button {
+		padding: 8px 10px;
+	}
+}
+
+.nut-summary {
+	font-size: 12px;
+	line-height: 1.7;
+	color: #babccc;
+}
+.nut-summary b {
+	color: white;
+}
+.nut-summary small {
+	display: block;
+	margin-top: 12px;
+}

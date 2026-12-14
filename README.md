@@ -11,6 +11,14 @@ Mobile-first, dark-mode React PWA backed directly by Supabase (zero backend serv
 - **Rewards** recalculates from saved workouts, including earlier device workouts. Imported baseline sessions provide comparisons without awarding XP. Corrections can change records and rank.
 - **History & AI** offers plain and passphrase-encrypted exports. Keep the passphrase separately. Preview a merge to add missing workouts and check-ins while keeping current records, settings and draft. Full device transfer is an opt-in encrypted export with equipment images, physique photos, version history and the recycle bin. Use full restore on a fresh device to recover these items. An individually locked photo still needs its original passphrase.
 
+## Meal planner
+
+Open Training → Meals and import an IronLog menu JSON file, or open a private setup link and confirm the preview. Menu files and setup QR codes contain personal nutrition data. Keep them private. The app reads setup data from the URL fragment and removes it from the address bar. Device exports include the menu and dated choices, so choose an encrypted backup.
+
+Meal schedules follow local weekdays independently of workout rescheduling. A date override changes the order of the same meal slots. The day plan includes pending and eaten meals and excludes skipped meals. Eaten totals only include confirmed entries. The planner never changes manual body weight or nutrition check-ins. A logged batch dinner seeds the next unsaved breakfast. Existing saved days are preserved.
+
+Menu labels supply calories and macros independently. Rounded calories can differ from estimates based on macros. Rice presets retain their supplied weights and nutrition. Custom portions use the displayed conversion. Cooking oil already present in a curry counts against the oil budget without adding fat twice. Until a curry oil quantity is supplied, oil totals are incomplete.
+
 ## Training guide
 
 - Open **Athlete → Plan** for the V-taper radar, weekly review, volume calendar and program audit. Switch between direct-set coverage and the fraction of comparable lifts improving over the preceding 56 days. The timeline applies today's split and date overrides to older weeks. Supporting sets are shown separately. Logged left and right sets count as individual entries. Missed days can move to an open date this week after confirmation.

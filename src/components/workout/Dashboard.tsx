@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, lazy, Suspense, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
 	ArrowRight,
@@ -21,6 +21,7 @@ import { gear } from '../../lib/athlete';
 import { useAthlete, updateProfile } from '../../hooks/useAthlete';
 import { RankCard } from '../athlete/Rewards';
 import { Planner, useToday } from './Planner';
+const Nutrition = lazy(() => import('./Nutrition'));
 import { Fuel } from './Fuel';
 import { planned, upcoming, scheduleKey, type Schedule } from '../../lib/planner';
 import { db } from '../../lib/db';
@@ -118,6 +119,14 @@ export function Dashboard({
 	const seed = useMemo(() => (preview ? buildMyProgramSeed(userId) : null), [preview, userId]);
 	const plan = seed?.splits ?? splits;
 	const list = (s: Split) => (seed?.exercises ?? exercises).filter((e) => e.split_id === s.id);
+	const [diet, showDiet] = useState(() => location.hash.startsWith('#menu='));
+	useEffect(() => {
+		const open = () => {
+			if (location.hash.startsWith('#menu=')) showDiet(true);
+		};
+		window.addEventListener('hashchange', open);
+		return () => window.removeEventListener('hashchange', open);
+	}, []);
 	const [selected, select] = useState<string>();
 	const [modal, show] = useState<'calendar' | 'check' | 'plan' | 'goal' | null>(null);
 	const [offset, week] = useState(0);
@@ -208,11 +217,36 @@ export function Dashboard({
 		setBudget(0);
 		show(null);
 	};
+	if (diet && !p.privacy)
+		return (
+			<Suspense fallback={<p>Loading meal plan…</p>}>
+				<Nutrition
+					key={userId}
+					p={p}
+					uid={userId}
+					rows={rows}
+					today={today}
+					close={() => {
+						showDiet(false);
+						window.scrollTo(0, 0);
+					}}
+				/>
+			</Suspense>
+		);
+	const meals = () => {
+		showDiet(true);
+		window.scrollTo(0, 0);
+	};
 	return (
 		<div className="dashboard">
 			<div className="line heading">
 				<div>
-					<h1>Training</h1>
+					<div className="diet-start">
+						<h1>Training</h1>
+						<button className="private" onClick={meals}>
+							Meals
+						</button>
+					</div>
 					<p>
 						<CalendarDays size={15} />
 						{today.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
@@ -469,7 +503,7 @@ export function Dashboard({
 							</>
 						)}
 					</section>
-					<Fuel userId={userId} rows={rows} check={() => show('check')} />
+					<Fuel p={p} meals={meals} userId={userId} rows={rows} check={() => show('check')} />
 					<section className="panel tools">
 						<h2>Quick tools</h2>
 						<button className="tool" onClick={() => openCalendar(dayKey(today))}>
