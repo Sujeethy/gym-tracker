@@ -1,130 +1,12 @@
 import { useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../../lib/db';
+import { Photos, Shape } from './Studio';
+
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
 import { dayKey } from '../../lib/training';
 import { monday } from '../../lib/athlete';
 import { Share } from './Rewards';
-import { Sheet } from '../workout/Tools';
 
 const fields = ['Shoulders', 'Chest', 'Waist', 'Arm', 'Thigh', 'Calf'];
-function Photos({ data }: { data: AthleteData }) {
-	const { uid, today } = data;
-	const prefix = 'pose:' + uid + ':';
-	const photos = useLiveQuery(
-		() => db.appMeta.where('key').startsWith(prefix).primaryKeys(),
-		[uid],
-		[]
-	);
-	const [compare, show] = useState(false);
-	const [images, setImages] = useState<string[]>([]);
-	const [failure, fail] = useState('');
-	const [date, change] = useState(dayKey(today));
-	return (
-		<section className="surface">
-			<h2>Physique timeline</h2>
-			<p>
-				Use consistent lighting and pose. Photos stay in this browser, outside backups, sync and
-				share cards. Anyone with this browser profile can access them.
-			</p>
-			<label>
-				Photo date
-				<input
-					type="date"
-					value={date}
-					max={dayKey(today)}
-					onChange={(e) => change(e.target.value)}
-				/>
-			</label>
-			<input
-				aria-label="Add progress photo"
-				type="file"
-				accept="image/jpeg,image/png,image/webp"
-				onChange={async (e) => {
-					const file = e.target.files?.[0];
-					e.target.value = '';
-					if (!date || !file) return;
-					try {
-						const img = await createImageBitmap(file);
-						const ratio = Math.min(1, 1000 / Math.max(img.width, img.height));
-						const canvas = document.createElement('canvas');
-						canvas.width = img.width * ratio;
-						canvas.height = img.height * ratio;
-						canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-						img.close();
-						await db.appMeta.add({
-							key: prefix + date,
-							value: canvas.toDataURL('image/jpeg', 0.8),
-						});
-						fail('');
-					} catch {
-						fail('Choose a new date, check storage or try another image.');
-					}
-				}}
-			/>
-			<p>{failure}</p>
-			{photos.length > 0 && (
-				<button className="link" onClick={() => show(true)}>
-					Compare photos · {photos.length}
-				</button>
-			)}
-			{compare && (
-				<Sheet
-					title="Compare photos"
-					close={() => {
-						show(false);
-						setImages([]);
-					}}
-				>
-					<div className="grid grid-cols-2 gap-2">
-						{[0, 1].map((i) => (
-							<div key={i}>
-								<select
-									aria-label={'Photo ' + (i + 1)}
-									value={images[i] ?? ''}
-									onChange={(e) => {
-										const next = [...images];
-										next[i] = e.target.value;
-										setImages(next);
-									}}
-								>
-									<option value="">Select</option>
-									{photos.map((k) => (
-										<option key={k} value={k}>
-											{k.slice(prefix.length)}
-										</option>
-									))}
-								</select>
-								{images[i] && (
-									<Photo
-										id={images[i]}
-										remove={async () => {
-											if (confirm('Remove this local photo permanently?')) {
-												await db.appMeta.delete(images[i]);
-												setImages([]);
-											}
-										}}
-									/>
-								)}
-							</div>
-						))}
-					</div>
-				</Sheet>
-			)}
-		</section>
-	);
-}
-function Photo({ id, remove }: { id: string; remove: () => void }) {
-	const src = useLiveQuery(() => db.appMeta.get(id), [id]);
-	return (
-		<>
-			{src?.key === id && <img src={src.value} className="my-2" alt="Private progress" />}
-			<button className="link" onClick={remove}>
-				Remove photo
-			</button>
-		</>
-	);
-}
 export function ProfileView({ data }: { data: AthleteData }) {
 	const { p, uid, today, stats: s, checks } = data;
 	const now = dayKey(today);
@@ -173,6 +55,11 @@ export function ProfileView({ data }: { data: AthleteData }) {
 							privacy: f.has('privacy'),
 							quiet: f.has('quiet'),
 							simple: f.has('simple'),
+							minimal: f.has('minimal'),
+							silent: f.has('silent'),
+							battery: f.has('battery'),
+							reminders: f.has('reminders'),
+							widgets: f.getAll('widgets').map(String),
 						}));
 						message('Preferences saved');
 					}}
@@ -211,9 +98,19 @@ export function ProfileView({ data }: { data: AthleteData }) {
 						<label>
 							Theme
 							<select name="theme" defaultValue={p.theme}>
-								{['Moonstone', 'Glacier', 'Ember', 'Royal gold'].map((n, i) => (
-									<option key={n} value={n} disabled={s.level < [1, 2, 5, 10][i]}>
-										{n} · Lv {[1, 2, 5, 10][i]}
+								{[
+									'Moonstone',
+									'Glacier',
+									'Ember',
+									'Royal gold',
+									'Obsidian',
+									'Royal Ascension',
+									'Olympus',
+									'Crimson',
+									'Stealth',
+								].map((n, i) => (
+									<option key={n} value={n} disabled={s.level < [1, 1, 5, 10, 1, 1, 1, 1, 1][i]}>
+										{n} · Lv {[1, 1, 5, 10, 1, 1, 1, 1, 1][i]}
 									</option>
 								))}
 							</select>
@@ -229,6 +126,10 @@ export function ProfileView({ data }: { data: AthleteData }) {
 					</div>
 					{(
 						[
+							['minimal', 'Smallest progression · raise only the first set'],
+							['silent', 'Silent gym · mute all chimes'],
+							['battery', 'Reduce motion and conserve battery'],
+							['reminders', 'Remind me to back up new records'],
 							['vibrate', 'Haptics where supported'],
 							['sound', 'Record sound'],
 							['quiet', 'Quiet awards · no effects'],
@@ -241,6 +142,20 @@ export function ProfileView({ data }: { data: AthleteData }) {
 							{label}
 						</label>
 					))}
+					<details className="lab">
+						<summary>Home widgets</summary>
+						{['Rank', 'Briefing', 'Last win', 'Week'].map((k) => (
+							<label key={k} className="checkline">
+								<input
+									name="widgets"
+									type="checkbox"
+									value={k}
+									defaultChecked={(p.widgets || ['Rank', 'Briefing']).includes(k)}
+								/>
+								{k}
+							</label>
+						))}
+					</details>
 					<button className="cta">Save preferences</button>
 				</form>
 				<p role="status">{saved}</p>
@@ -356,6 +271,7 @@ export function ProfileView({ data }: { data: AthleteData }) {
 							</details>
 						))}
 					</section>
+					<Shape data={data} />
 					<Photos data={data} />
 				</>
 			)}

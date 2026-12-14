@@ -1,3 +1,5 @@
+import { Bin } from './Recovery';
+import { checkpoint } from '../../lib/recovery';
 import { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../lib/db';
@@ -18,7 +20,7 @@ export function Protection({
 	uid: string;
 	sets: WorkoutSet[];
 	sessions: WorkoutSession[];
-	backup: (pw: string) => Promise<void>;
+	backup: (pw: string, include?: boolean) => Promise<void>;
 }) {
 	const last = useLiveQuery(() => db.appMeta.get('backup:' + uid), [uid]);
 	const [storage, setStorage] = useState('');
@@ -112,7 +114,7 @@ export function Protection({
 								return;
 							}
 							try {
-								await backup(pw);
+								await backup(pw, f.has('include'));
 								show(false);
 								message('Encrypted download requested');
 							} catch {
@@ -121,7 +123,8 @@ export function Protection({
 						}}
 					>
 						<p className="fine">
-							Choose a unique passphrase. You’ll need it to restore this file. Photos are excluded.
+							Choose a unique passphrase. You’ll need it to restore this file. Locked photos still
+							need their own passphrase.
 						</p>
 						<label>
 							Passphrase
@@ -143,6 +146,12 @@ export function Protection({
 								autoComplete="new-password"
 							/>
 						</label>
+						{uid === '00000000-0000-0000-0000-000000000000' && (
+							<label>
+								<input type="checkbox" name="include" /> Full device transfer including progress
+								photos, equipment photos, workout versions and recycle bin
+							</label>
+						)}
 						<button className="cta w-full mt-4">Encrypt and download</button>
 						<p>{msg}</p>
 					</form>
@@ -193,7 +202,14 @@ export function Correct({
 				)
 					throw Error('Stale');
 				const updated = { ...current, weight_kg: after.weight_kg, reps: after.reps };
+				const live = await db.workoutSets.where('session_id').equals(session.id).toArray();
+				await checkpoint(session, live, 'before');
 				await db.workoutSets.put(updated);
+				await checkpoint(
+					session,
+					live.map((s) => (s.id === updated.id ? updated : s)),
+					'edit'
+				);
 				await enqueueMutation('upsert', 'workout_sets', updated.id, { ...updated });
 				const records = JSON.parse((await db.appMeta.get(key))?.value || '[]');
 				await db.appMeta.put({
@@ -225,6 +241,7 @@ export function Correct({
 			<button className="link mt-3" onClick={() => edit(true)}>
 				Correct sets & view changes
 			</button>
+			<Bin session={session} />
 			{editing && (
 				<Sheet
 					title="Correct workout"

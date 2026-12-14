@@ -1,7 +1,9 @@
+import { prescription } from '../../lib/coach';
+import { Machine } from './Coach';
 import { useState } from 'react';
 import { Sheet } from './Tools';
 import type { ActiveExerciseDraft, ActiveWorkoutSession, WorkoutSet } from '../../types/domain';
-import { gear, equipmentKey, type Profile, nextGoal } from '../../lib/athlete';
+import { gear, equipmentKey, type Profile } from '../../lib/athlete';
 import { updateProfile } from '../../hooks/useAthlete';
 
 export function Equipment({ name, p, uid }: { name: string; p: Profile; uid: string }) {
@@ -29,6 +31,12 @@ export function Equipment({ name, p, uid }: { name: string; p: Profile; uid: str
 									...v.setups,
 									[equipmentKey(v, name)]: {
 										...info,
+										...Object.fromEntries(
+											['pin', 'seat', 'grip', 'stack', 'url'].map((k) => [
+												k,
+												String(f.get(k) || ''),
+											])
+										),
 										cue: String(f.get('cue')),
 										unit: String(f.get('unit')),
 										step: Number(f.get('step')),
@@ -47,6 +55,7 @@ export function Equipment({ name, p, uid }: { name: string; p: Profile; uid: str
 							Seat, grip, cable or technique cue
 							<input name="cue" defaultValue={info.cue} />
 						</label>
+						<Machine uid={uid} p={p} name={name} />
 						<div className="duo">
 							<label>
 								Weight convention
@@ -107,19 +116,29 @@ export function Equipment({ name, p, uid }: { name: string; p: Profile; uid: str
 
 export function Target({
 	exercise: ex,
+	p,
 	history,
 	step,
 	apply,
 	light,
 }: {
 	exercise: ActiveExerciseDraft;
+	p: Profile;
 	history: WorkoutSet[];
 	step: number;
 	apply: (id: string, w: number, r: number) => void;
 	light: boolean;
 }) {
-	const goal = nextGoal(ex, history, step);
-	if (!goal || light) return null;
+	const suggestion = prescription(ex, [...history].reverse(), p, step, light, new Date()).find(
+		(r) => r.apply && r.last && (r.weight !== r.last.weight_kg || r.reps !== r.last.reps)
+	);
+	if (!suggestion) return null;
+	const goal = {
+		w: suggestion.weight,
+		r: suggestion.reps,
+		why: suggestion.why,
+		number: ex.sets[suggestion.index].setNumber,
+	};
 	const set = ex.sets.find((s) => s.setNumber === goal.number);
 	if (
 		!set ||

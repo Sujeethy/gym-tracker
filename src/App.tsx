@@ -12,7 +12,9 @@ import { useSyncStatus } from './hooks/useSyncStatus';
 import { useWakeLock } from './hooks/useWakeLock';
 import type { AppTab } from './types/domain';
 
-const Athlete = lazy(async () => ({ default: (await import('./components/athlete/Athlete')).Athlete }));
+const Athlete = lazy(async () => ({
+	default: (await import('./components/athlete/Athlete')).Athlete,
+}));
 
 export function App() {
 	const auth = useAuth();
@@ -46,6 +48,7 @@ export function App() {
 			theme={profile.theme}
 			privacy={profile.privacy}
 			simple={profile.simple}
+			battery={profile.battery}
 			activeTab={activeTab}
 			onSelectTab={setActiveTab}
 			syncStatus={syncStatus}

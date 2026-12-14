@@ -20,6 +20,7 @@ interface AppShellProps {
 	theme?: string;
 	privacy?: boolean;
 	simple?: boolean;
+	battery?: boolean;
 	activeTab: AppTab;
 	onSelectTab: (tab: AppTab) => void;
 	syncStatus: SyncStatus;
@@ -40,6 +41,7 @@ export function AppShell({
 	theme,
 	privacy,
 	simple,
+	battery,
 	activeTab,
 	onSelectTab,
 	syncStatus,
@@ -110,6 +112,7 @@ export function AppShell({
 			data-theme={theme}
 			data-private={privacy}
 			data-simple={simple}
+			data-battery={battery}
 			className="min-h-dvh bg-zinc-950 text-zinc-50 flex flex-col"
 		>
 			{/* Top Header */}

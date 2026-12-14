@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Award, Shield, Trophy, LockKeyhole } from 'lucide-react';
+import { Legacy, Avatar, rarity } from './Legacy';
 import { Body } from './Body';
 import { Sheet } from '../workout/Tools';
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
@@ -10,10 +11,10 @@ import { playRestCompleteChime } from '../../lib/audio';
 export function feedback(p: Profile) {
 	if (p.quiet) return;
 	if (p.vibrate) navigator.vibrate?.([45, 50, 65]);
-	if (p.sound) playRestCompleteChime();
+	if (p.sound && !p.silent) playRestCompleteChime();
 }
 export function Shower({ p }: { p: Profile }) {
-	if (p.quiet || p.effect === 'Minimal') return null;
+	if (p.battery || p.quiet || p.effect === 'Minimal') return null;
 	return (
 		<div aria-hidden className="shower">
 			{Array.from({ length: 36 }, (_, i) => (
@@ -172,7 +173,7 @@ export function Recap({
 					<CountUp xp={event.xp} />
 				</strong>
 				{old.stage < stats.stage && (
-					<div className="evolution">
+					<div className="evolution ascension">
 						<Body stage={stats.stage} paint={() => 'var(--accent)'} />
 						<b>{stats.name} unlocked</b>
 					</div>
@@ -384,15 +385,9 @@ export function Rewards({ data }: { data: AthleteData }) {
 					</p>
 					<p>{s.next ? 'Next rank at level ' + s.next : 'Highest rank unlocked'}</p>
 				</div>
-				<Body
-					stage={s.stage}
-					paint={(m) =>
-						['Lats', 'Chest', 'Upper chest', 'Side delts', 'Biceps'].includes(m)
-							? 'var(--accent)'
-							: '#8079a5'
-					}
-				/>
+				<Avatar s={s} p={p} />
 			</section>
+			<Legacy data={data} />
 			<section className="surface">
 				<div className="line">
 					<h2>Training rhythm</h2>
@@ -484,6 +479,7 @@ export function Rewards({ data }: { data: AthleteData }) {
 						<button key={name} className={n >= target ? 'earned' : ''} onClick={() => inspect(i)}>
 							{n >= target ? <Award /> : <LockKeyhole />}
 							<b>{name}</b>
+							<small data-rarity={rarity(i)}>{rarity(i)}</small>
 							<small>{desc}</small>
 							<progress value={n} max={target} />
 						</button>

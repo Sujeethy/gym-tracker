@@ -54,6 +54,7 @@ export function ExerciseCard({
 	onAddFeeler,
 	onAddSet,
 }: ExerciseCardProps) {
+	const [swipe, touch] = useState<{ id: string; x: number; y: number }>();
 	const [expandedNoteSetId, setExpandedNoteSetId] = useState<string | null>(null);
 	const completedCount = exercise.sets.filter((s) => s.completed).length;
 	const record = personalBest(exercise, history);
@@ -105,9 +106,11 @@ export function ExerciseCard({
 					{info.unit} · ±{step} kg
 				</span>
 			</div>
+			{p.simple && <p className="fine">Swipe right across the set header to complete</p>}
 			{info.cue && <p className="fine private">{info.cue}</p>}
 			{!info.available && <p className="fine">Unavailable here · consider a swap.</p>}
 			<Target
+				p={p}
 				exercise={exercise}
 				history={history}
 				step={step}
@@ -202,6 +205,27 @@ export function ExerciseCard({
 					return (
 						<div
 							key={s.id}
+							onTouchStart={(e) => {
+								if (
+									!(e.target as HTMLElement).closest('input,button,select,textarea') &&
+									!s.completed
+								)
+									touch({ id: s.id, x: e.touches[0].clientX, y: e.touches[0].clientY });
+								else touch(undefined);
+							}}
+							onTouchEnd={(e) => {
+								const v = e.changedTouches[0];
+								if (
+									swipe?.id === s.id &&
+									v.clientX - swipe.x > 100 &&
+									Math.abs(v.clientY - swipe.y) < 35 &&
+									!s.completed
+								) {
+									onToggleCompleteSet(s.id);
+									if (p.vibrate) navigator.vibrate?.(40);
+								}
+								touch(undefined);
+							}}
 							className={`rounded-xl border p-2.5 space-y-2 transition ${
 								s.completed
 									? 'bg-emerald-950/25 border-emerald-500/40'

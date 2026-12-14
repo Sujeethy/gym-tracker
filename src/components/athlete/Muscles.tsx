@@ -1,16 +1,8 @@
+import { previewLift } from '../../lib/coach';
 import { useState } from 'react';
 import { Body, colors } from './Body';
 import { muscleReport } from '../../lib/muscleReport';
-import {
-	gear,
-	mapping,
-	taper,
-	muscles,
-	equipmentKey,
-	type Muscle,
-	nextGoal,
-	comparable,
-} from '../../lib/athlete';
+import { gear, mapping, taper, muscles, equipmentKey, type Muscle } from '../../lib/athlete';
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
 import { Sheet } from '../workout/Tools';
 import { dayKey } from '../../lib/training';
@@ -203,19 +195,14 @@ export function Muscles({ data }: { data: AthleteData }) {
 						<details open>
 							<summary>Next session · {p.gym || 'Home gym'}</summary>
 							{planned.map((e) => {
-								const past = sets.filter((s) => comparable(p, s, e.name)).reverse();
-								const goal = nextGoal(
-									{ targetSets: e.target_sets, targetRepRange: e.target_rep_range },
-									past,
-									gear(p, e.name).step || 2.5
-								);
+								const { goal, option } = previewLift(e, sets, p, today, uid);
 								return (
 									<p key={e.id}>
 										<b>{e.name}</b> · {e.target_sets} × {e.target_rep_range}
 										<br />
 										{goal
 											? 'Set ' + goal.number + ' · ' + goal.w + ' kg × ' + goal.r + ' · ' + goal.why
-											: 'Log a full comparable session for a target.'}
+											: option?.why || 'Log a full comparable session for a target.'}
 									</p>
 								);
 							})}

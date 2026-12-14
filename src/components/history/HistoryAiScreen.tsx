@@ -14,6 +14,7 @@ import {
 	Sparkles,
 	Wand2,
 } from 'lucide-react';
+import { Recovery } from './Recovery';
 import { Restore } from './Restore';
 import { scheduleKey } from '../../lib/planner';
 import { db } from '../../lib/db';
@@ -73,8 +74,20 @@ export function HistoryAiScreen({
 	const [copyingDigest, setCopyingDigest] = useState(false);
 	const [showSupabaseSetup, setShowSupabaseSetup] = useState(false);
 
-	async function backup(pw = '') {
-		const [draft, splits, exercises, sessions, sets, checks] = await db.transaction(
+	async function backup(pw = '', include = false) {
+		const [
+			draft,
+			splits,
+			exercises,
+			sessions,
+			sets,
+			checks,
+			media,
+			versions,
+			athlete,
+			schedule,
+			goals,
+		] = await db.transaction(
 			'r',
 			[
 				db.activeSession,
@@ -83,6 +96,7 @@ export function HistoryAiScreen({
 				db.workoutSessions,
 				db.workoutSets,
 				db.checkIns,
+				db.appMeta,
 			],
 			() =>
 				Promise.all([
@@ -92,18 +106,36 @@ export function HistoryAiScreen({
 					db.workoutSessions.where('user_id').equals(userId).toArray(),
 					db.workoutSets.where('user_id').equals(userId).toArray(),
 					db.checkIns.where('user_id').equals(userId).toArray(),
+					include && pw && auth.isLocalOnly
+						? db.appMeta
+								.filter((m) =>
+									['pose:', 'machine:'].some((k) => m.key.startsWith(k + userId + ':'))
+								)
+								.toArray()
+						: undefined,
+					include && pw && auth.isLocalOnly
+						? db.appMeta
+								.where('key')
+								.startsWith('recovery:' + userId + ':')
+								.toArray()
+						: undefined,
+					db.appMeta.get(profileKey(userId)),
+					db.appMeta.get(scheduleKey(userId)),
+					db.appMeta.get('goals:' + userId),
 				])
 		);
 		const payload = {
-			athlete: JSON.parse((await db.appMeta.get(profileKey(userId)))?.value ?? '{}'),
+			media,
+			versions,
+			athlete: JSON.parse(athlete?.value ?? '{}'),
 			version: 1,
 			exportedAt: new Date().toISOString(),
 			splits,
 			exercises,
 			sessions,
 			sets,
-			schedule: JSON.parse((await db.appMeta.get(scheduleKey(userId)))?.value ?? '{}'),
-			goals: JSON.parse((await db.appMeta.get('goals:' + userId))?.value ?? '{}'),
+			schedule: JSON.parse(schedule?.value ?? '{}'),
+			goals: JSON.parse(goals?.value ?? '{}'),
 			checkIns: checks,
 			activeSession: draft?.userId === userId ? draft : null,
 		};
@@ -191,7 +223,12 @@ export function HistoryAiScreen({
 				Download device backup (.json)
 			</button>
 			<Protection uid={userId} sets={sets} sessions={sessions} backup={backup} />
-			{auth.isLocalOnly && <Restore />}
+			{auth.isLocalOnly && (
+				<>
+					<Restore />
+					<Recovery sessions={sessions} sets={sets} />
+				</>
+			)}
 			<section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2">

@@ -42,6 +42,8 @@ interface WorkoutScreenProps {
 	onActiveWorkoutChange: (active: boolean) => void;
 }
 
+import { Coach } from './Coach';
+import { checkpoint } from '../../lib/recovery';
 export function WorkoutScreen({
 	onAthlete,
 	userId,
@@ -111,7 +113,12 @@ export function WorkoutScreen({
 			});
 	}, [userId]);
 
-	const restTimerView = useRestTimer(activeSession?.restTimer, markAlerted);
+	const restTimerView = useRestTimer(
+		p.silent && activeSession
+			? { ...activeSession.restTimer, muted: true }
+			: activeSession?.restTimer,
+		markAlerted
+	);
 
 	useEffect(() => {
 		onRestBarVisibleChange(restTimerView.active);
@@ -581,7 +588,10 @@ export function WorkoutScreen({
 			split_name: activeSession.splitName,
 			started_at: activeSession.startedAt,
 			ended_at: endedAtIso,
-			total_duration_sec: summary.totalDurationSec,
+			total_duration_sec: Math.max(
+				0,
+				summary.totalDurationSec - Math.floor((activeSession.pausedMs || 0) / 1000)
+			),
 			total_rest_drift_sec: summary.totalRestDriftSec,
 			session_note: sessionNote,
 			synced_at: null,
@@ -645,6 +655,7 @@ export function WorkoutScreen({
 				});
 				await db.workoutSessions.add(sessionRecord);
 				await db.workoutSets.bulkAdd(setRecords);
+				await checkpoint(sessionRecord, setRecords, 'saved');
 				await enqueueMutation('upsert', 'workout_sessions', sessionRecord.id, {
 					...sessionRecord,
 				});
@@ -725,7 +736,7 @@ export function WorkoutScreen({
 		: lifts.find((e) => e.sets.some((s) => !s.completed));
 	const nextSet = upcomingLift?.sets.find((s) => !s.completed);
 	const sessionElapsedSec = computeElapsedSec(
-		new Date(activeSession.startedAt).getTime(),
+		new Date(activeSession.startedAt).getTime() + (activeSession.pausedMs || 0),
 		workoutElapsedTick
 	);
 	const totalCompletedSets = activeSession.exercises.reduce(
@@ -817,12 +828,30 @@ export function WorkoutScreen({
 					)}
 					<span className="fine">
 						Finish ~
-						{new Date(workoutElapsedTick + remaining * 1000).toLocaleTimeString([], {
+						{new Date(
+							workoutElapsedTick +
+								(totalCompletedSets >= 2
+									? Math.max(25, Math.min(480, sessionElapsedSec / totalCompletedSets)) * left
+									: remaining) *
+									1000
+						).toLocaleTimeString([], {
 							hour: '2-digit',
 							minute: '2-digit',
 						})}
 					</span>
 				</div>
+				<Coach
+					session={activeSession}
+					history={prior}
+					p={p}
+					light={light}
+					step={step}
+					today={today}
+					current={upcomingLift?.id}
+					undo={remember}
+					focus={setFocus}
+					swap={performSwap}
+				/>
 				{light && <p className="fine">Lighter week · progression prompts paused.</p>}
 				<div className="segments">
 					{lifts.map((ex, i) => (
@@ -942,6 +971,17 @@ export function WorkoutScreen({
 				))}
 			</div>
 
+			{p.simple && nextSet && upcomingLift && !restTimerView.active && (
+				<button
+					className="thumb-rail"
+					onClick={() => void handleToggleCompleteSet(upcomingLift.id, nextSet.id)}
+				>
+					<span>{upcomingLift.exerciseName}</span>
+					<b>
+						✓ {nextSet.weightKg} × {nextSet.reps}
+					</b>
+				</button>
+			)}
 			{/* Sticky Rest Timer Bar */}
 			<RestTimerBar
 				preview={

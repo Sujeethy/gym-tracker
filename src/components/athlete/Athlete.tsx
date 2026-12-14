@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAthlete } from '../../hooks/useAthlete';
+import { Command } from './Command';
 import { Muscles } from './Muscles';
 import { Rewards } from './Rewards';
 import { ProfileView } from './Profile';
@@ -11,7 +12,7 @@ export function Athlete({ uid }: { uid: string }) {
 		<div className="athlete">
 			<h1>Athlete</h1>
 			<div className="switcher">
-				{['Muscles', 'Rewards', 'Insights', 'Profile'].map((v) => (
+				{['Muscles', 'Plan', 'Rewards', 'Insights', 'Profile'].map((v) => (
 					<button
 						key={v}
 						aria-pressed={v === view}
@@ -26,6 +27,8 @@ export function Athlete({ uid }: { uid: string }) {
 			</div>
 			{!data.ready ? (
 				<p>Reading device history…</p>
+			) : view === 'Plan' ? (
+				<Command data={data} />
 			) : view === 'Muscles' ? (
 				<Muscles data={data} />
 			) : view === 'Rewards' ? (

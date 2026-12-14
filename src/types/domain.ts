@@ -55,8 +55,8 @@ export interface WorkoutSet {
 
 export interface ActiveSetDraft {
 	id: string;
-	kind?:string;
-	side?:string;
+	kind?: string;
+	side?: string;
 	setNumber: number;
 	weightKg: number;
 	reps: number;
@@ -106,8 +106,10 @@ export interface RestTimerState {
 export interface ActiveWorkoutSession {
 	id: 'current';
 	sessionId: string;
-	pairs?:Record<string,string>;
-	shortened?:boolean;
+	pausedAt?: number;
+	pausedMs?: number;
+	pairs?: Record<string, string>;
+	shortened?: boolean;
 	userId: string;
 	splitId: string | null;
 	splitName: string;
@@ -127,7 +129,8 @@ export interface CheckIn {
 	sleep_hours: number | null;
 }
 
-export type SyncTable = 'check_ins' | 'splits' | 'split_exercises' | 'workout_sessions' | 'workout_sets';
+export type SyncTable =
+	'check_ins' | 'splits' | 'split_exercises' | 'workout_sessions' | 'workout_sets';
 export type SyncOp = 'upsert' | 'delete';
 
 export interface SyncQueueItem {

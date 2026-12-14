@@ -14,6 +14,28 @@ const reason = z.enum(['injury', 'busy', 'time']).nullable();
 const common = { ...row, name: str, sort_order: z.number().int(), is_active: flag };
 const snapshot = z.object({
 	version: z.literal(1),
+	versions: z
+		.array(
+			z.object({
+				key: str.regex(
+					/^recovery:00000000-0000-0000-0000-000000000000:[\da-f-]{36}:[a-z]+:[\da-f-]{36}$/i
+				),
+				value: str,
+			})
+		)
+		.optional(),
+	media: z
+		.array(
+			z.object({
+				key: str.regex(/^(pose|machine):00000000-0000-0000-0000-000000000000:.+$/),
+				value: str.refine(
+					(v) =>
+						/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(v) ||
+						(v.startsWith('locked:') && JSON.parse(v.slice(7)).ironlogEncrypted === 1)
+				),
+			})
+		)
+		.optional(),
 	athlete: profileSchema.optional(),
 	exportedAt: date,
 	splits: z.array(z.object({ ...common, updated_at: date })),
@@ -78,6 +100,8 @@ const snapshot = z.object({
 		.object({
 			id: z.literal('current'),
 			sessionId: id,
+			pausedMs: num.optional(),
+			pausedAt: num.optional(),
 			pairs: z.record(id).optional(),
 			shortened: flag.optional(),
 			userId: z.literal(LOCAL_USER_ID),
@@ -164,6 +188,25 @@ export function readSnapshot(text: string) {
 	return data;
 }
 
+export async function restorePreview(data: Snapshot) {
+	const stores = [db.splits, db.splitExercises, db.workoutSessions, db.workoutSets, db.checkIns];
+	return db.transaction('r', [...stores, db.activeSession, db.syncQueue, db.appMeta], async () => {
+		const counts = await Promise.all(
+			stores.map((t) => t.where('user_id').equals(LOCAL_USER_ID).count())
+		);
+		const blockers = [];
+		if (counts.some(Boolean)) blockers.push('existing training records');
+		if (await db.activeSession.count()) blockers.push('active workout');
+		if (await db.syncQueue.filter((q) => q.payload.user_id === LOCAL_USER_ID).count())
+			blockers.push('pending changes');
+		const keys = [...(data.media || []), ...(data.versions || [])].map((m) => m.key);
+		if (new Set(keys).size !== keys.length || (await db.appMeta.bulkGet(keys)).some(Boolean))
+			blockers.push('conflicting photos or versions');
+		return blockers.length
+			? 'Full restore blocked by ' + blockers.join(', ') + '.'
+			: 'Full restore preview · no local conflicts found. Storage is checked on save.';
+	});
+}
 export async function restoreSnapshot(data: Snapshot) {
 	const { splits, splitExercises, workoutSessions, workoutSets, checkIns, activeSession, appMeta } =
 		db;
@@ -176,6 +219,8 @@ export async function restoreSnapshot(data: Snapshot) {
 			(await db.syncQueue.filter((item) => item.payload.user_id === LOCAL_USER_ID).count())
 		)
 			throw Error('Pending workout');
+		if (data.versions?.length) await appMeta.bulkAdd(data.versions);
+		if (data.media?.length) await appMeta.bulkAdd(data.media);
 		await splits.bulkAdd(data.splits);
 		await splitExercises.bulkAdd(data.exercises);
 		await workoutSessions.bulkAdd(data.sessions);

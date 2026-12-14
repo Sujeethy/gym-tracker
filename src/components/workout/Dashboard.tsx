@@ -16,7 +16,8 @@ import {
 	Target,
 	Timer,
 } from 'lucide-react';
-import { gear, comparable, nextGoal } from '../../lib/athlete';
+import { previewLift } from '../../lib/coach';
+import { gear } from '../../lib/athlete';
 import { useAthlete, updateProfile } from '../../hooks/useAthlete';
 import { RankCard } from '../athlete/Rewards';
 import { Planner, useToday } from './Planner';
@@ -165,6 +166,8 @@ export function Dashboard({
 		.reduce((n, s) => n + s.weight_kg * s.reps, 0);
 	const [budget, setBudget] = useState(0);
 	const full = list(next);
+	const widgets = p.widgets || ['Rank', 'Briefing'];
+	const latestWin = stats.wins.at(-1);
 	const pinned = full.filter((e) => gear(p, e.name).pinned);
 	const cost = (e: SplitExercise) => e.target_sets * (35 + e.target_rest_sec);
 	let available = budget * 60 - pinned.reduce((n, e) => n + cost(e), 0);
@@ -220,8 +223,36 @@ export function Dashboard({
 					Log check-in
 				</button>
 			</div>
-			<RankCard p={p} stats={stats} open={onAthlete} />
-			{unprotected >= 5 && (
+			{widgets.includes('Rank') && <RankCard p={p} stats={stats} open={onAthlete} />}
+			{widgets.some((k) => k !== 'Rank') && (
+				<div className="home-brief">
+					{widgets.includes('Briefing') && (
+						<div>
+							<b>{p.privacy || !p.name ? 'Today' : p.name}</b> ·{' '}
+							{!scheduled
+								? 'Recovery day. Your next workout is ready.'
+								: completed
+									? 'Workout saved. Review your records in Athlete.'
+									: (pinned.length ? pinned[0]?.name : full[0]?.name) || 'Review your plan'}
+							{scheduled && !completed && full.length
+								? ' · ' + Math.ceil(full.reduce((n, e) => n + cost(e), 0) / 60) + ' min planned'
+								: ''}
+						</div>
+					)}
+					{widgets.includes('Last win') && latestWin && (
+						<div>
+							{latestWin.title} · {latestWin.set.exercise_name} · {latestWin.detail}
+						</div>
+					)}
+					{widgets.includes('Week') && (
+						<div>
+							{stats.weekCount} / {goal} days this week · {stats.streak} goal weeks
+						</div>
+					)}
+				</div>
+			)}
+			{(unprotected >= 5 ||
+				(p.reminders && stats.wins.some((w) => !backup || w.set.completed_at > backup.value))) && (
 				<button className="link mb-4" onClick={review}>
 					{unprotected} sessions since last backup export · Back up now
 				</button>
@@ -518,14 +549,8 @@ export function Dashboard({
 							<div>
 								<b>{e.name}</b>
 								{(() => {
-									const prior = sets
-										.filter((s) => comparable(p, s, e.name))
-										.sort((a, b) => b.completed_at.localeCompare(a.completed_at));
-									const goal = nextGoal(
-										{ targetRepRange: e.target_rep_range, targetSets: e.target_sets },
-										prior,
-										gear(p, e.name).step || 2.5
-									);
+									const { past, goal } = previewLift(e, sets, p, today, userId);
+									const prior = past.reverse();
 									return prior.length ? (
 										<p className="fine">
 											Last ·{' '}

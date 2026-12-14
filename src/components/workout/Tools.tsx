@@ -9,8 +9,10 @@ export function Sheet({
 	title,
 	close,
 	children,
+	locked = false,
 }: {
 	title: string;
+	locked?: boolean;
 	close: () => void;
 	children: React.ReactNode;
 }) {
@@ -19,12 +21,22 @@ export function Sheet({
 		ref.current?.showModal();
 	}, []);
 	return (
-		<dialog className="sheet" ref={ref} onCancel={close} aria-label={title}>
+		<dialog
+			className="sheet"
+			ref={ref}
+			onCancel={(e) => {
+				e.preventDefault();
+				if (!locked) close();
+			}}
+			aria-label={title}
+		>
 			<div className="line mb-5">
 				<h2>{title}</h2>
-				<button aria-label="Close" onClick={close}>
-					<X />
-				</button>
+				{!locked && (
+					<button aria-label="Close" onClick={close}>
+						<X />
+					</button>
+				)}
 			</div>
 			{children}
 		</dialog>

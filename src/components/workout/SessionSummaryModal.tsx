@@ -68,7 +68,9 @@ export function SessionSummaryModal({
 							Total Duration
 						</div>
 						<div className="text-2xl font-bold mt-1">
-							{formatHumanDuration(summary.totalDurationSec)}
+							{formatHumanDuration(
+								Math.max(0, summary.totalDurationSec - Math.floor((session.pausedMs || 0) / 1000))
+							)}
 						</div>
 					</div>
 
