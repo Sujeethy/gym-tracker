@@ -1,0 +1,365 @@
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+	ArrowRight,
+	CalendarDays,
+	Check,
+	ChevronLeft,
+	ChevronRight,
+	Dumbbell,
+	Layers3,
+	Pencil,
+	Play,
+	Plus,
+	Scale,
+	Sparkles,
+	Target,
+	Timer,
+} from 'lucide-react';
+import { db } from '../../lib/db';
+import { buildMyProgramSeed } from '../../lib/myProgramSeed';
+import { dayKey, weightTrend } from '../../lib/training';
+import type { Split, SplitExercise } from '../../types/domain';
+import { CheckForm, PlateTool, Sheet } from './Tools';
+
+function WeightChart({ rows }: { rows: { kg: number; day: string }[] }) {
+	const recent = rows.slice(-28);
+	if (recent.length < 2) return null;
+	const weights = recent.map((r) => r.kg);
+	const low = Math.min(...weights);
+	const high = Math.max(...weights);
+	const start = Date.parse(recent[0].day);
+	const duration = Date.parse(recent[recent.length - 1].day) - start;
+	const points = recent.map((r) => ({
+		x: 5 + (290 * (Date.parse(r.day) - start)) / duration,
+		y: high === low ? 35 : 63 - (56 * (r.kg - low)) / (high - low),
+		...r,
+	}));
+	return (
+		<figure className="mb-4">
+			<svg
+				viewBox="0 0 300 70"
+				role="img"
+				aria-label={'Last ' + points.length + ' weigh-ins, ' + low + ' to ' + high + ' kilograms'}
+			>
+				<path d="M5 7H295 M5 35H295 M5 63H295" stroke="#363541" strokeDasharray="4 4" />
+				<polyline
+					points={points.map((p) => p.x + ',' + p.y).join(' ')}
+					fill="none"
+					stroke="var(--accent)"
+					strokeWidth="2"
+				/>
+				{points.map((p) => (
+					<circle key={p.day} cx={p.x} cy={p.y} r="3" fill="var(--accent)">
+						<title>
+							{p.day} · {p.kg} kg
+						</title>
+					</circle>
+				))}
+			</svg>
+			<figcaption className="line text-xs text-zinc-400">
+				<span>{points[0].day}</span>
+				{points[points.length - 1].day}
+			</figcaption>
+		</figure>
+	);
+}
+
+interface Props {
+	userId: string;
+	splits: Split[];
+	exercises: SplitExercise[];
+	start: (
+		s: Split,
+		list: SplitExercise[],
+		install: { splits: Split[]; exercises: SplitExercise[] } | null
+	) => Promise<void>;
+	edit: () => void;
+	sync: () => void;
+	review: () => void;
+}
+
+export function Dashboard({ userId, splits, exercises, start, edit, sync, review }: Props) {
+	const sessions = useLiveQuery(
+		() => db.workoutSessions.where('user_id').equals(userId).reverse().sortBy('started_at'),
+		[userId],
+		[]
+	);
+	const sets = useLiveQuery(
+		() => db.workoutSets.where('user_id').equals(userId).toArray(),
+		[userId],
+		[]
+	);
+	const rows = useLiveQuery(
+		() => db.checkIns.where('user_id').equals(userId).sortBy('day'),
+		[userId],
+		[]
+	);
+	const preview = !splits.length;
+	const seed = useMemo(() => (preview ? buildMyProgramSeed(userId) : null), [preview, userId]);
+	const plan = seed?.splits ?? splits;
+	const list = (s: Split) => (seed?.exercises ?? exercises).filter((e) => e.split_id === s.id);
+	const [selected, select] = useState<string>();
+	const [modal, show] = useState<'check' | 'plan' | 'goal' | null>(null);
+	const [offset, week] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	const goalKey = 'weeklyGoal:' + userId;
+	const [goal, setGoal] = useState(() => {
+		try {
+			return Number(localStorage.getItem(goalKey)) || 5;
+		} catch {
+			return 5;
+		}
+	});
+	const today = new Date();
+	const monday = offset * 7 - ((today.getDay() + 6) % 7);
+	const days = Array.from({ length: 7 }, (_, i) => dayKey(today, monday + i));
+	const workouts = sessions.filter((s) => days.includes(dayKey(new Date(s.started_at))));
+	const ids = new Set(workouts.map((s) => s.id));
+	const work = sets.filter((s) => ids.has(s.session_id));
+	const volume = work.reduce((n, s) => n + s.weight_kg * s.reps, 0);
+	const last = plan.findIndex((s) => s.id === sessions[0]?.split_id);
+	const next = plan.find((s) => s.id === selected) ?? plan[(last + 1) % plan.length];
+	const items = list(next);
+	const trend = weightTrend(rows, today);
+	const latest = rows.at(-1);
+	const title = (s: Split) => s.name.replace(/^Day \d+ — /, '');
+	const label = (s: Split) => s.name.match(/^Day \d+/)?.[0] ?? 'Split ' + (plan.indexOf(s) + 1);
+	const count = (s: Split) => list(s).reduce((n, e) => n + e.target_sets, 0);
+	const dayLabel = (day: string) =>
+		new Date(day + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+	const begin = async () => {
+		setBusy(true);
+		try {
+			await start(next, items, seed);
+		} catch {
+			setError('Couldn’t start. Check your saved splits and active workout before retrying.');
+			setBusy(false);
+		}
+	};
+	const close = () => show(null);
+	return (
+		<div className="dashboard">
+			<div className="line heading">
+				<div>
+					<h1>Training</h1>
+					<p>
+						<CalendarDays size={15} />
+						{today.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+					</p>
+				</div>
+				<button className="secondary" onClick={() => show('check')}>
+					<Plus size={18} />
+					Log check-in
+				</button>
+			</div>
+			<div className="board">
+				<section className="hero">
+					<div className="eyebrow">
+						<span /> {selected ? 'Selected workout' : 'Up next'} <i /> {label(next)}
+					</div>
+					<h2>{title(next)}</h2>
+					<p>
+						<Dumbbell size={17} />
+						{items.length} exercises <Layers3 size={17} />
+						{count(next)} sets
+					</p>
+					<button
+						className="cta"
+						disabled={busy}
+						onClick={() => (!items.length ? edit() : preview ? show('plan') : void begin())}
+					>
+						<Play size={16} fill="currentColor" />
+						{!items.length ? 'Add exercises' : preview ? 'Preview workout' : 'Start workout'}
+					</button>
+					{error && !modal && <p role="alert">{error}</p>}
+				</section>
+				<section className="panel week">
+					<div className="line">
+						<h2>{offset ? dayLabel(days[0]) + ' – ' + dayLabel(days[6]) : 'This week'}</h2>
+						<div className="flex">
+							<button aria-label="Previous week" onClick={() => week(offset - 1)}>
+								<ChevronLeft />
+							</button>
+							<button aria-label="Next week" disabled={!offset} onClick={() => week(offset + 1)}>
+								<ChevronRight />
+							</button>
+						</div>
+					</div>
+					<button className="goal" onClick={() => show('goal')}>
+						<Target size={19} />
+						<b>
+							{workouts.length} / {goal}
+						</b>{' '}
+						workouts <Pencil size={13} />
+					</button>
+					<div className="days">
+						{days.map((day, i) => {
+							const done = workouts.some((s) => dayKey(new Date(s.started_at)) === day);
+							return (
+								<div key={day} className={done ? 'done' : day === dayKey(today) ? 'today' : ''}>
+									{'MTWTFSS'[i]}
+									<span title={day}>{done ? <Check size={17} /> : Number(day.slice(-2))}</span>
+								</div>
+							);
+						})}
+					</div>
+					<div className="stats">
+						<div>
+							<b>{work.length}</b>Sets
+						</div>
+						<div>
+							<b>
+								{Math.round(volume).toLocaleString('en-US')} <small>kg</small>
+							</b>
+							Volume
+						</div>
+						<div>
+							<b>
+								{Math.round(workouts.reduce((n, s) => n + s.total_duration_sec, 0) / 60)}{' '}
+								<small>min</small>
+							</b>
+							Time
+						</div>
+					</div>
+				</section>
+				<section className="program">
+					<div className="line">
+						<h2>{preview ? '5-day program' : 'My program'}</h2>
+						<button className="link" onClick={edit}>
+							{preview ? 'Manage splits' : 'Edit splits'}
+							<ChevronRight size={16} />
+						</button>
+					</div>
+					<div className="panel">
+						{plan.map((s, i) => (
+							<button
+								className={'routine ' + (s.id === next.id ? 'chosen' : '')}
+								key={s.id}
+								onClick={() => {
+									select(s.id);
+									show('plan');
+									setError('');
+								}}
+							>
+								<span className="num">
+									{(s.name.match(/^Day (\d+)/)?.[1] ?? String(i + 1)).padStart(2, '0')}
+								</span>
+								<div>
+									<b>{title(s)}</b>
+									<p>
+										{list(s).length} exercises <i /> {count(s)} sets
+									</p>
+								</div>
+								<ChevronRight size={18} />
+							</button>
+						))}
+					</div>
+				</section>
+				<aside>
+					<section className="panel body">
+						<div className="line">
+							<h2>
+								<Scale size={20} />
+								Body weight
+							</h2>
+							<button aria-label="Log weight" onClick={() => show('check')}>
+								<Plus size={20} />
+							</button>
+						</div>
+						{latest ? (
+							<>
+								<strong>
+									{latest.kg} <small>kg</small>
+								</strong>
+								<small> · {dayLabel(latest.day)}</small>
+								<p>
+									7-day average {trend.current?.toFixed(2) ?? '—'} kg{' '}
+									{trend.change !== null &&
+										' · ' +
+											(trend.change > 0 ? '+' : '') +
+											trend.change.toFixed(2) +
+											' kg vs prior week'}
+								</p>
+								<WeightChart rows={rows} />
+								<details>
+									<summary>Check-in history</summary>
+									{rows
+										.slice()
+										.reverse()
+										.map((r) => (
+											<p key={r.day}>
+												{r.day} · {r.kg} kg{r.waist_cm != null && ' · ' + r.waist_cm + ' cm'}
+												{r.protein_g != null && ' · ' + r.protein_g + ' g protein'}
+												{r.calories != null && ' · ' + r.calories + ' kcal'}
+												{r.sleep_hours != null && ' · ' + r.sleep_hours + ' h sleep'}
+											</p>
+										))}
+								</details>
+							</>
+						) : (
+							<>
+								<p>Track your lean bulk with a 7-day weight average and weekly change.</p>
+								<button className="link" onClick={() => show('check')}>
+									Log first weight <ArrowRight size={16} />
+								</button>
+							</>
+						)}
+					</section>
+					<section className="panel tools">
+						<h2>Quick tools</h2>
+						<PlateTool />
+						<button className="tool" onClick={review}>
+							<Sparkles size={17} />
+							AI workout review
+						</button>
+					</section>
+				</aside>
+			</div>
+			{modal === 'check' && <CheckForm rows={rows} userId={userId} close={close} sync={sync} />}
+			{modal === 'goal' && (
+				<Sheet title="Weekly workout goal" close={close}>
+					<label>
+						Workouts per week on this device
+						<select
+							value={goal}
+							onChange={(e) => {
+								localStorage.setItem(goalKey, e.target.value);
+								setGoal(+e.target.value);
+								close();
+							}}
+						>
+							{[1, 2, 3, 4, 5, 6, 7].map((n) => (
+								<option key={n}>{n}</option>
+							))}
+						</select>
+					</label>
+				</Sheet>
+			)}
+			{modal === 'plan' && (
+				<Sheet title={title(next)} close={close}>
+					{items.map((e) => (
+						<div key={e.id} className="line py-3 border-t border-zinc-800 text-sm">
+							<b>{e.name}</b>
+							<span className="shrink-0 text-zinc-400">
+								{e.target_sets} × {e.target_rep_range}
+							</span>
+						</div>
+					))}
+					{preview && (
+						<p className="text-sm text-zinc-400">
+							Starting adds all five splits without importing past logs. To include baseline logs
+							instead, load the program from Splits before starting.
+						</p>
+					)}
+					{error && <p role="alert">{error}</p>}
+					<button className="cta w-full mt-4" disabled={busy} onClick={items.length ? begin : edit}>
+						<Timer size={17} />
+						{items.length ? (preview ? 'Add program & start' : 'Start workout') : 'Add exercises'}
+					</button>
+				</Sheet>
+			)}
+		</div>
+	);
+}

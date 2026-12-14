@@ -112,7 +112,18 @@ export interface ActiveWorkoutSession {
 	restTimer: RestTimerState;
 }
 
-export type SyncTable = 'splits' | 'split_exercises' | 'workout_sessions' | 'workout_sets';
+export interface CheckIn {
+	id: string;
+	user_id: string;
+	day: string;
+	kg: number;
+	waist_cm: number | null;
+	protein_g: number | null;
+	calories: number | null;
+	sleep_hours: number | null;
+}
+
+export type SyncTable = 'check_ins' | 'splits' | 'split_exercises' | 'workout_sessions' | 'workout_sets';
 export type SyncOp = 'upsert' | 'delete';
 
 export interface SyncQueueItem {

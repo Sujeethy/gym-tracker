@@ -8,6 +8,13 @@ const base = env?.GITHUB_ACTIONS ? '/gym-tracker/' : '/';
 
 export default defineConfig({
 	base,
+	build: {
+		rollupOptions: {
+			output: {
+				manualChunks: { cloud: ['@supabase/supabase-js'], storage: ['dexie'], react: ['react','react-dom'] },
+			},
+		},
+	},
 	plugins: [
 		react(),
 		tailwindcss(),
@@ -55,7 +62,7 @@ export default defineConfig({
 				],
 			},
 			workbox: {
-				globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+				globPatterns: ['**/*.{js,css,html,ico,jpg,png,svg,woff2}'],
 				navigateFallback: 'index.html',
 				cleanupOutdatedCaches: true,
 			},

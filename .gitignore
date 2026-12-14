@@ -3,3 +3,7 @@ dist
 .env
 .env.local
 *.local
+
+graphify-out/
+test-results/
+playwright-report/

@@ -1,6 +1,7 @@
 import { db, LOCAL_USER_ID, setMeta } from './db';
 import { isSupabaseConfigured, supabase } from './supabase';
 import type {
+	CheckIn,
 	Split,
 	SplitExercise,
 	SyncOp,
@@ -22,6 +23,7 @@ const TABLE_PRIORITY: Record<SyncTable, number> = {
 	split_exercises: 1,
 	workout_sessions: 2,
 	workout_sets: 3,
+	check_ins: 4,
 };
 
 export function isPausedOrNetworkError(err: unknown): boolean {
@@ -34,12 +36,13 @@ export function isPausedOrNetworkError(err: unknown): boolean {
 		return true;
 	}
 
-	const text = `${maybeObj.message ?? ''} ${maybeObj.details ?? ''} ${maybeObj.code ?? ''}`.toLowerCase();
+	const text =
+		`${maybeObj.message ?? ''} ${maybeObj.details ?? ''} ${maybeObj.code ?? ''}`.toLowerCase();
 	return (
 		text.includes('failed to fetch') ||
 		text.includes('networkerror') ||
 		text.includes('network request failed') ||
-		text.includes('fetch') && text.includes('error') ||
+		(text.includes('fetch') && text.includes('error')) ||
 		text.includes('paused') ||
 		text.includes('timeout') ||
 		text.includes('econnrefused') ||
@@ -52,7 +55,11 @@ export function formatSyncError(err: unknown): string {
 	if (!err || typeof err !== 'object') return 'Unknown sync error';
 	const e = err as { message?: string; status?: number };
 	if (e.status === 503 || e.status === 540) {
-		return 'Supabase project appears paused or unavailable (HTTP ' + e.status + '). Data is safe locally.';
+		return (
+			'Supabase project appears paused or unavailable (HTTP ' +
+			e.status +
+			'). Data is safe locally.'
+		);
 	}
 	return e.message || 'Failed to reach Supabase. Data is safe locally.';
 }
@@ -63,47 +70,47 @@ export async function enqueueMutation(
 	recordId: string,
 	payload: Record<string, unknown>
 ): Promise<void> {
-	// Coalesce pending upsert on same table + recordId if already queued
-	const existing = await db.syncQueue
-		.where('table')
-		.equals(table)
-		.and((item) => item.recordId === recordId)
-		.toArray();
+	return db.transaction('rw', db.syncQueue, async () => {
+		// Coalesce pending upsert on same table + recordId if already queued
+		const existing = await db.syncQueue
+			.where('table')
+			.equals(table)
+			.and((item) => item.recordId === recordId)
+			.toArray();
 
-	if (existing.length > 0 && op === 'upsert') {
-		const latest = existing[existing.length - 1];
-		if (latest.op === 'upsert' && latest.seq !== undefined) {
-			await db.syncQueue.update(latest.seq, {
-				payload,
-				createdAt: Date.now(),
-			});
-			return;
+		if (existing.length > 0 && op === 'upsert') {
+			const latest = existing[existing.length - 1];
+			if (latest.op === 'upsert' && latest.seq !== undefined) {
+				// Give a changed payload a fresh sequence so an in-flight flush cannot erase it.
+				await db.syncQueue.delete(latest.seq);
+			}
 		}
-	}
 
-	if (op === 'delete') {
-		const seqsToDelete = existing
-			.map((i) => i.seq)
-			.filter((s): s is number => s !== undefined);
-		if (seqsToDelete.length > 0) {
-			await db.syncQueue.bulkDelete(seqsToDelete);
+		if (op === 'delete') {
+			const seqsToDelete = existing.map((i) => i.seq).filter((s): s is number => s !== undefined);
+			if (seqsToDelete.length > 0) {
+				await db.syncQueue.bulkDelete(seqsToDelete);
+			}
 		}
-	}
 
-	await db.syncQueue.add({
-		op,
-		table,
-		recordId,
-		payload,
-		createdAt: Date.now(),
-		retries: 0,
+		await db.syncQueue.add({
+			op,
+			table,
+			recordId,
+			payload,
+			createdAt: Date.now(),
+			retries: 0,
+		});
 	});
 }
 
 let flushInFlight: Promise<FlushResult> | null = null;
 
-export async function flushSyncQueue(userId: string | null, isLocalOnly: boolean): Promise<FlushResult> {
-	if (flushInFlight) return flushInFlight;
+export async function flushSyncQueue(
+	userId: string | null,
+	isLocalOnly: boolean
+): Promise<FlushResult> {
+	while (flushInFlight) await flushInFlight;
 	flushInFlight = runFlush(userId, isLocalOnly).finally(() => {
 		flushInFlight = null;
 	});
@@ -111,7 +118,10 @@ export async function flushSyncQueue(userId: string | null, isLocalOnly: boolean
 }
 
 async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<FlushResult> {
-	const pending = await db.syncQueue.orderBy('seq').toArray();
+	const pending = await db.syncQueue
+		.orderBy('seq')
+		.filter((item) => item.payload.user_id === userId)
+		.toArray();
 
 	if (isLocalOnly || !isSupabaseConfigured || !supabase || !userId) {
 		return {
@@ -154,8 +164,7 @@ async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<Fl
 	for (const item of sorted) {
 		try {
 			if (item.op === 'upsert') {
-				const syncedAt =
-					item.table === 'workout_sessions' ? new Date().toISOString() : undefined;
+				const syncedAt = item.table === 'workout_sessions' ? new Date().toISOString() : undefined;
 				const payloadWithUser: Record<string, unknown> = {
 					...item.payload,
 					user_id: userId,
@@ -188,7 +197,11 @@ async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<Fl
 			}
 			syncedCount += 1;
 		} catch (err) {
-			const msg = formatSyncError(err);
+			const msg =
+				item.table === 'check_ins' &&
+				['42P01', 'PGRST205'].includes((err as { code?: string })?.code ?? '')
+					? 'Check-ins saved locally. Run supabase/upgrade.sql to enable cloud sync.'
+					: formatSyncError(err);
 			if (item.seq !== undefined) {
 				await db.syncQueue.update(item.seq, {
 					retries: item.retries + 1,
@@ -227,61 +240,58 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 		const pending = await db.syncQueue.toArray();
 		const pendingIds = new Set(pending.map((p) => `${p.table}:${p.recordId}`));
 
-		const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
-
-		const [splitsRes, exercisesRes, sessionsRes, setsRes] = await Promise.all([
-			supabase.from('splits').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
-			supabase.from('split_exercises').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
-			supabase
-				.from('workout_sessions')
-				.select('*')
-				.eq('user_id', userId)
-				.gte('started_at', cutoffIso)
-				.order('started_at', { ascending: false }),
-			supabase
-				.from('workout_sets')
-				.select('*')
-				.eq('user_id', userId)
-				.gte('completed_at', cutoffIso)
-				.order('completed_at', { ascending: true }),
+		const client = supabase;
+		const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+		async function pages<T>(table: SyncTable, column?: string) {
+			const rows: T[] = [];
+			for (;;) {
+				const query = client.from(table).select('*').eq('user_id', userId);
+				if (column) query.gte(column, cutoff);
+				const { data, error } = await query.order('id').range(rows.length, rows.length + 499);
+				if (error) throw error;
+				rows.push(...(data as T[]));
+				if (data.length < 500) return rows;
+			}
+		}
+		const [splits, exercises, sessions, sets, checks] = await Promise.all([
+			pages<Split>('splits'),
+			pages<SplitExercise>('split_exercises'),
+			pages<WorkoutSession>('workout_sessions', 'started_at'),
+			pages<WorkoutSet>('workout_sets', 'completed_at'),
+			pages<CheckIn>('check_ins').catch((error) => {
+				// Keep legacy projects usable until the new table is installed.
+				if (error.code === 'PGRST205' || error.code === '42P01') return [];
+				throw error;
+			}),
 		]);
-
-		if (splitsRes.error) throw splitsRes.error;
-		if (exercisesRes.error) throw exercisesRes.error;
-		if (sessionsRes.error) throw sessionsRes.error;
-		if (setsRes.error) throw setsRes.error;
 
 		await db.transaction(
 			'rw',
-			db.splits,
-			db.splitExercises,
-			db.workoutSessions,
-			db.workoutSets,
+			[db.splits, db.splitExercises, db.workoutSessions, db.workoutSets, db.checkIns, db.syncQueue],
 			async () => {
-				const remoteSplits = ((splitsRes.data ?? []) as Split[]).filter(
-					(row) => !pendingIds.has(`splits:${row.id}`)
-				);
+				for (const item of await db.syncQueue.toArray())
+					pendingIds.add(item.table + ':' + item.recordId);
+				await db.checkIns.bulkPut(checks.filter((row) => !pendingIds.has('check_ins:' + row.id)));
+				const remoteSplits = splits.filter((row) => !pendingIds.has(`splits:${row.id}`));
 				if (remoteSplits.length > 0) {
 					await db.splits.bulkPut(remoteSplits);
 				}
 
-				const remoteExercises = ((exercisesRes.data ?? []) as SplitExercise[]).filter(
+				const remoteExercises = exercises.filter(
 					(row) => !pendingIds.has(`split_exercises:${row.id}`)
 				);
 				if (remoteExercises.length > 0) {
 					await db.splitExercises.bulkPut(remoteExercises);
 				}
 
-				const remoteSessions = ((sessionsRes.data ?? []) as WorkoutSession[]).filter(
+				const remoteSessions = sessions.filter(
 					(row) => !pendingIds.has(`workout_sessions:${row.id}`)
 				);
 				if (remoteSessions.length > 0) {
 					await db.workoutSessions.bulkPut(remoteSessions);
 				}
 
-				const remoteSets = ((setsRes.data ?? []) as WorkoutSet[]).filter(
-					(row) => !pendingIds.has(`workout_sets:${row.id}`)
-				);
+				const remoteSets = sets.filter((row) => !pendingIds.has(`workout_sets:${row.id}`));
 				if (remoteSets.length > 0) {
 					await db.workoutSets.bulkPut(remoteSets);
 				}
@@ -302,16 +312,19 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 export async function migrateLocalDataToUser(newUserId: string): Promise<number> {
 	if (!newUserId || newUserId === LOCAL_USER_ID) return 0;
 
-	const [localSplits, localExercises, localSessions, localSets, active] =
-		await Promise.all([
+	const [checks, localSplits, localExercises, localSessions, localSets, active] = await Promise.all(
+		[
+			db.checkIns.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.splits.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.splitExercises.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.workoutSessions.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.workoutSets.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.activeSession.get('current'),
-		]);
+		]
+	);
 
 	const total =
+		checks.length +
 		localSplits.length +
 		localExercises.length +
 		localSessions.length +
@@ -328,10 +341,18 @@ export async function migrateLocalDataToUser(newUserId: string): Promise<number>
 			db.splitExercises,
 			db.workoutSessions,
 			db.workoutSets,
+			db.checkIns,
 			db.activeSession,
 			db.syncQueue,
 		],
 		async () => {
+			for (const row of checks) {
+				const migrated = { ...row, id: newUserId + ':' + row.day, user_id: newUserId };
+				await db.checkIns.delete(row.id);
+				await db.syncQueue.where('recordId').equals(row.id).delete();
+				await db.checkIns.put(migrated);
+				await enqueueMutation('upsert', 'check_ins', migrated.id, migrated);
+			}
 			for (const s of localSplits) {
 				const migrated = { ...s, user_id: newUserId };
 				await db.splits.put(migrated);

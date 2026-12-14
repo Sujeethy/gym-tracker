@@ -79,7 +79,7 @@ export function SupabaseSetupModal({
 					<p className="font-semibold text-zinc-200">Quick 3-step setup:</p>
 					<ol className="list-decimal list-inside space-y-1">
 						<li>
-							Run <code className="text-emerald-300">supabase/schema.sql</code> in
+							Run <code className="text-emerald-300">supabase/schema.sql</code> for a new project, then run <code>supabase/upgrade.sql</code> in
 							your Supabase SQL Editor.
 						</li>
 						<li>

@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+	CheckIn,
 	ActiveWorkoutSession,
 	Split,
 	SplitExercise,
@@ -14,6 +15,7 @@ export interface AppMetaEntry {
 }
 
 class GymTrackerDB extends Dexie {
+	checkIns!: Table<CheckIn, string>;
 	splits!: Table<Split, string>;
 	splitExercises!: Table<SplitExercise, string>;
 	workoutSessions!: Table<WorkoutSession, string>;
@@ -33,6 +35,7 @@ class GymTrackerDB extends Dexie {
 			syncQueue: '++seq, table, recordId, createdAt',
 			appMeta: 'key',
 		});
+		this.version(2).stores({ checkIns: 'id, user_id, day' });
 	}
 }
 

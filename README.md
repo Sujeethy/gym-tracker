@@ -12,10 +12,10 @@ Mobile-first, dark-mode React PWA backed directly by Supabase (zero backend serv
    cp .env.example .env
    npm run dev
    ```
-   *(You can also tap **Continue Offline (Device Only)** on the sign-in screen to test everything immediately without Supabase credentials.)*
+   Without credentials, the app opens in device-only mode. Use **History & AI** to connect Supabase.
 
 2. **Configure Supabase:**
-   - Create a Supabase project and run [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor.
+   - Create a Supabase project and run [`supabase/schema.sql`](./supabase/schema.sql) and then [upgrade.sql](./supabase/upgrade.sql) in the SQL Editor. Existing installations need only the upgrade.
    - Put your Project URL and Publishable Key (`sb_publishable_...`) into `.env` as `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
 
 3. **GitHub Pages + Keep-Alive Secrets:**
@@ -30,3 +30,33 @@ npm run typecheck
 npm run test
 npm run build
 ```
+
+## Existing users
+
+Keep the same Pages origin, browser profile, Supabase project and account. Finish syncing the old version and take a database backup before upgrading. Do not clear site storage, import a baseline again or replace existing splits. Run [upgrade.sql](supabase/upgrade.sql) once in the existing project's SQL Editor. It adds check_ins and a read-only report function. No workout rows need conversion. The local version 2 database adds one object store. A missing cloud check-in table leaves check-ins queued locally. Retry after installing the upgrade.
+
+After deployment, compare your last logged session, set count and weights in History & AI with the prior record. Download the device JSON there for a private snapshot of cached splits, exercises, sessions, sets, active draft and check-ins. This export excludes credentials, pending queue metadata and any history outside the local cache. A fresh device pulls the last 90 days of workouts. There is no JSON restore button.
+
+Training suggests the next active split in order after your latest session. The weekly target defaults to five sessions and is editable per device. Daily check-ins use local calendar dates. Saving again for a date updates that day's measurements. The change compares two consecutive seven-day averages using available measurements only. Sync before editing the same date on another device, since the last upload wins.
+
+## Private review with ChatGPT or Gemini
+
+**Without setup**, choose History & AI → Copy workouts & check-ins. Review the digest before pasting it into a chat. It can contain set notes. AI split edits still require an explicit import in the app.
+
+**Direct Supabase access** uses a private, single-owner Edge Function. The report contains active exercise targets, logged sets, RIR, swaps, rest, session times and body check-ins. It omits free-text notes and account identifiers. Calendar boundaries use the database timezone. Only synced records are available. The recipient gets read access to these personal data. Do not share the GPT, bearer token or script environment.
+
+1. Apply the upgrade. Find the account UUID in Authentication → Users. Verify the report in the Supabase SQL Editor with `select public.ironlog_review('YOUR_ACCOUNT_UUID'::uuid, 7);`. The SQL Editor is privileged. Never give an AI your SQL login.
+2. Generate a random 32-byte secret in a password manager. In Supabase Edge Function secrets, set IRONLOG_OWNER_ID to that UUID and IRONLOG_REVIEW_TOKEN to the random secret. This project uses the server-provided SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY inside the function only. Never put privileged keys or the review secret in VITE variables, git, prompts or the action schema.
+3. From the repo with the authenticated Supabase CLI, deploy only this function using `supabase functions deploy workout-review --project-ref PROJECT_REF --no-verify-jwt`. This route validates its own bearer token instead of a Supabase session JWT. Verify an unauthenticated GET returns 401 before connecting anything. Rotate the token or remove the function to revoke access. Anyone with this token can read the owner's report.
+4. For a private ChatGPT GPT Action, replace PROJECT_REF in [action.yaml](supabase/action.yaml), paste the schema into Actions, and choose API Key → Bearer with the review token. Keep access restricted to yourself. Ask for a seven-day review first. For large reports, request fewer days. The default is 28, maximum 90.
+5. For the Gemini API, set IRONLOG_REVIEW_URL to `https://PROJECT_REF.supabase.co/functions/v1/workout-review`, plus IRONLOG_REVIEW_TOKEN, GEMINI_API_KEY and GEMINI_MODEL (model ID without the models/ prefix) in a trusted private environment. Run `node supabase/gemini.mjs` on Node 22+. This sends 28 days of reports to Google and may incur API charges. It does not install a consumer Gemini chat plugin.
+
+## Verification and project navigation
+
+Run `npm test` for the version 1 upgrade, simulated PostgreSQL roles, endpoint checks and training calculations. For the phone test use a local unconfigured dev server with `npm run dev`, then `npm run test:mobile` with Playwright Chromium installed or BROWSER_CHANNEL set to msedge. It uses a fresh browser profile. Never point this test at production.
+
+With Graphify installed, run `npm run graph` and open src/graphify-out/graph.html locally. Generated files are ignored. Use AGENTS.md for fast source navigation.
+
+## Design and implementation references
+
+[Hevy training features](https://help.hevyapp.com/hc/en-us/articles/33106320824727-Everything-You-Need-to-Know-About-the-Hevy-App-2026-Features-Guide) informed the in-session tools. [MacroFactor weight trends](https://help.macrofactorapp.com/en/articles/21-weight-trend) informed the separate trend display. IronLog uses simple calendar averages. See [GPT Actions](https://developers.openai.com/api/docs/actions/getting-started), [Gemini generateContent](https://ai.google.dev/api/generate-content) and [Supabase function secrets](https://supabase.com/docs/guides/functions/secrets) for integrations. Photos from Unsplash show [a curl](https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e) and [a barbell lift](https://images.unsplash.com/photo-1517836357463-d25dfeac3438).

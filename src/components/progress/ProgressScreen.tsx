@@ -72,7 +72,7 @@ export function ProgressScreen({ userId }: ProgressScreenProps) {
 			<div>
 				<h1 className="text-xl font-bold tracking-tight">Weights Progress</h1>
 				<p className="text-xs text-zinc-400">
-					All-time lift progression, PRs &amp; every logged day per exercise
+					Personal records and lift history saved on this device
 				</p>
 			</div>
 
@@ -362,7 +362,7 @@ function Sparkline({
 			>
 				<polyline
 					fill="none"
-					stroke="#10b981"
+					stroke="#bba4ff"
 					strokeWidth="2.2"
 					strokeLinecap="round"
 					strokeLinejoin="round"
@@ -374,7 +374,7 @@ function Sparkline({
 						cx={p.x}
 						cy={p.y}
 						r={idx === points.length - 1 ? 3.5 : 2}
-						fill={idx === points.length - 1 ? '#34d399' : '#059669'}
+						fill={idx === points.length - 1 ? '#d3c6ff' : '#9180c4'}
 					/>
 				))}
 				{lastPoint && (
@@ -382,7 +382,7 @@ function Sparkline({
 						cx={lastPoint.x}
 						cy={lastPoint.y}
 						r="6"
-						fill="#10b981"
+						fill="#bba4ff"
 						opacity="0.2"
 					/>
 				)}

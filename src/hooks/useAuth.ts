@@ -38,7 +38,7 @@ export function useAuth(): AuthState {
 			]);
 
 			if (localFlag === 'true' || !isSupabaseConfigured || !supabase) {
-				if (!cancelled && localFlag === 'true') {
+				if (!cancelled && (localFlag === 'true' || (!supabase && !cachedUid))) {
 					setUserId(cachedUid ?? LOCAL_USER_ID);
 					setEmail(cachedEmail ?? 'Offline Local');
 					setIsLocalOnly(true);

@@ -59,7 +59,7 @@ export function AppShell({
 						className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/15 text-red-300 border border-red-500/30 active:scale-95 transition"
 					>
 						<AlertTriangle className="w-3.5 h-3.5" />
-						DB Paused / Retry
+						Sync issue / Retry
 					</button>
 				);
 			case 'offline':
@@ -75,10 +75,10 @@ export function AppShell({
 				);
 			case 'local_only':
 				return (
-					<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
+					<button onClick={()=>onSelectTab("history")} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
 						<HardDrive className="w-3.5 h-3.5 text-zinc-400" />
-						Local Only
-					</span>
+						Local only
+					</button>
 				);
 			case 'synced':
 			default:
@@ -99,14 +99,8 @@ export function AppShell({
 		<div className="min-h-dvh bg-zinc-950 text-zinc-50 flex flex-col">
 			{/* Top Header */}
 			<header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-900 pt-safe">
-				<div className="mx-auto max-w-lg px-4 h-14 flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2 min-w-0">
-						<div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-							<Dumbbell className="w-4 h-4 text-emerald-400" />
-						</div>
-						<span className="font-bold tracking-tight text-base truncate">IronLog</span>
-					</div>
-
+				<div className="mast">
+					<button className="brand" onClick={()=>onSelectTab('workout')}><Dumbbell size={29} strokeWidth={3}/>IronLog</button>
 					<div className="flex items-center gap-2 shrink-0">
 						{wakeLock?.hasActiveWorkout && wakeLock.supported && (
 							<button
@@ -133,7 +127,7 @@ export function AppShell({
 						<div className="rounded-xl bg-red-950/70 border border-red-500/30 px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-200">
 							<div className="flex items-center gap-2 min-w-0">
 								<AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-								<span className="truncate">{syncStatus.message}</span>
+								<span className="break-words">{syncStatus.message}</span>
 							</div>
 							<div className="flex items-center gap-1 shrink-0">
 								<button
@@ -168,13 +162,13 @@ export function AppShell({
 			</main>
 
 			{/* Bottom 4-Tab Thumb Navigation */}
-			<nav className="fixed bottom-0 inset-x-0 z-30 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
+			<nav className="navigation fixed bottom-0 inset-x-0 z-30 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
 				<div className="mx-auto max-w-lg grid grid-cols-4 h-16">
 					<TabButton
 						active={activeTab === 'workout'}
 						onClick={() => onSelectTab('workout')}
 						icon={<Dumbbell className="w-5 h-5" />}
-						label="Workout"
+						label="Training"
 					/>
 					<TabButton
 						active={activeTab === 'splits'}
@@ -212,6 +206,7 @@ function TabButton({ active, onClick, icon, label }: TabButtonProps) {
 		<button
 			type="button"
 			onClick={onClick}
+			aria-current={active ? "page" : undefined}
 			className={`flex flex-col items-center justify-center gap-1 text-xs font-medium transition active:scale-95 ${
 				active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'
 			}`}

@@ -36,13 +36,14 @@ export function AuthGate({ auth }: AuthGateProps) {
 	return (
 		<div className="min-h-dvh bg-zinc-950 text-zinc-50 flex flex-col justify-center px-5 py-8">
 			<div className="mx-auto w-full max-w-sm space-y-6">
+				<img src={import.meta.env.BASE_URL+"lift.jpg"} className="w-full h-36 object-cover rounded-2xl grayscale" alt=""/>
 				<div className="flex flex-col items-center text-center space-y-2">
 					<div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
 						<Dumbbell className="w-7 h-7 text-emerald-400" />
 					</div>
 					<h1 className="text-2xl font-bold tracking-tight">IronLog</h1>
 					<p className="text-sm text-zinc-400">
-						Offline-first gym logger with rest drift tracking &amp; compact AI sync.
+						Sign in to sync your training and lean-bulk check-ins.
 					</p>
 				</div>
 

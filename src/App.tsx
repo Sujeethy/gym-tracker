@@ -54,6 +54,8 @@ export function App() {
 		>
 			{activeTab === 'workout' && (
 				<WorkoutScreen
+					key={auth.userId}
+					onReview={() => setActiveTab("history")}
 					userId={auth.userId}
 					onGoToSplits={() => setActiveTab('splits')}
 					onTriggerSync={() => void syncNow({ pull: false })}

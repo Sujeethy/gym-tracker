@@ -6,7 +6,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import type { SyncState, SyncStatus } from '../types/domain';
 
 export function useSyncStatus(userId: string | null, isLocalOnly: boolean) {
-	const pendingCount = useLiveQuery(() => db.syncQueue.count(), [], 0);
+	const pendingCount = useLiveQuery(() => db.syncQueue.filter(item => item.payload.user_id === userId).count(), [userId], 0);
 	const [isOnline, setIsOnline] = useState<boolean>(() =>
 		typeof navigator !== 'undefined' ? navigator.onLine : true
 	);
@@ -35,6 +35,8 @@ export function useSyncStatus(userId: string | null, isLocalOnly: boolean) {
 			if (res.status === 'db_paused') {
 				setDbPaused(true);
 				setBannerMessage(res.message);
+				// A missing optional check-in table must not stop legacy workout downloads.
+				if (options?.pull && res.message?.includes('upgrade.sql')) await pullFromSupabase(userId);
 			} else if (res.status === 'offline') {
 				setIsOnline(false);
 				setBannerMessage(res.message);

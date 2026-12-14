@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-	CheckCircle2,
-	ChevronRight,
-	Dumbbell,
-	Layers,
-	Play,
-	Sparkles,
-	Trash2,
-} from 'lucide-react';
+import { CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
 import { db, getLastSetsForExercise } from '../../lib/db';
-import { loadMyProgramIntoDb } from '../../lib/programLoader';
+import { Dashboard } from './Dashboard';
+import { PlateTool } from './Tools';
 import { computeElapsedSec, computeSessionSummary, formatMmSs } from '../../lib/restMath';
 import { enqueueMutation } from '../../lib/sync';
 import { parseWarmupsFromNotes } from '../../lib/warmups';
@@ -34,6 +27,7 @@ import { SwapSheet } from './SwapSheet';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface WorkoutScreenProps {
+	onReview: () => void;
 	userId: string;
 	onGoToSplits: () => void;
 	onTriggerSync: () => void;
@@ -43,12 +37,14 @@ interface WorkoutScreenProps {
 
 export function WorkoutScreen({
 	userId,
+	onReview,
 	onGoToSplits,
 	onTriggerSync,
 	onRestBarVisibleChange,
 	onActiveWorkoutChange,
 }: WorkoutScreenProps) {
-	const activeSession = useLiveQuery(() => db.activeSession.get('current'), []);
+	const draft = useLiveQuery(async () => (await db.activeSession.get('current')) ?? null, []);
+	const activeSession = draft?.userId === userId ? draft : null;
 	const splits = useLiveQuery(
 		() =>
 			db.splits
@@ -56,8 +52,7 @@ export function WorkoutScreen({
 				.equals(userId)
 				.filter((s) => s.is_active)
 				.sortBy('sort_order'),
-		[userId],
-		[]
+		[userId]
 	);
 	const allExercises = useLiveQuery(
 		() =>
@@ -66,8 +61,7 @@ export function WorkoutScreen({
 				.equals(userId)
 				.filter((e) => e.is_active)
 				.sortBy('sort_order'),
-		[userId],
-		[]
+		[userId]
 	);
 
 	const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
@@ -134,11 +128,11 @@ export function WorkoutScreen({
 		});
 	}
 
-	async function handleStartSplit(split: Split) {
-		const splitExs = allExercises
-			.filter((e) => e.split_id === split.id)
-			.sort((a, b) => a.sort_order - b.sort_order);
-
+	async function handleStartSplit(
+		split: Split,
+		splitExs: SplitExercise[],
+		install: { splits: Split[]; exercises: SplitExercise[] } | null
+	) {
 		const exerciseDrafts: ActiveExerciseDraft[] = await Promise.all(
 			splitExs.map(async (ex) => {
 				const parsed = parseWarmupsFromNotes(ex.notes);
@@ -186,12 +180,37 @@ export function WorkoutScreen({
 			},
 		};
 
-		await db.activeSession.put(session);
-	}
-
-	async function handleLoadMyProgram() {
-		await loadMyProgramIntoDb(userId);
-		onTriggerSync();
+		await db.transaction(
+			'rw',
+			db.splits,
+			db.splitExercises,
+			db.activeSession,
+			db.syncQueue,
+			async () => {
+				if (await db.activeSession.get('current')) throw new Error('Active workout exists');
+				if (install) {
+					if (
+						await db.splits
+							.where('user_id')
+							.equals(userId)
+							.filter((s) => s.is_active)
+							.count()
+					)
+						throw new Error('Program exists');
+					for (const s of install.splits) {
+						await db.splits.add(s);
+						await enqueueMutation('upsert', 'splits', s.id, { ...s });
+					}
+					for (const e of install.exercises) {
+						await db.splitExercises.add(e);
+						await enqueueMutation('upsert', 'split_exercises', e.id, { ...e });
+					}
+				}
+				await db.activeSession.add(session);
+			}
+		);
+		if (install) onTriggerSync();
+		window.scrollTo(0, 0);
 	}
 
 	async function handleUpdateSet(
@@ -231,9 +250,7 @@ export function WorkoutScreen({
 		// Silent logging: capture actual_rest_sec from running working-set rest timer
 		// (skip capturing feeler/warm-up rest onto Working Set 1 so drift stays accurate)
 		const capturedRestSec =
-			markingDone &&
-			activeSession.restTimer.startedAt !== null &&
-			!activeSession.restTimer.isWarmup
+			markingDone && activeSession.restTimer.startedAt !== null && !activeSession.restTimer.isWarmup
 				? computeElapsedSec(activeSession.restTimer.startedAt, nowMs)
 				: null;
 
@@ -381,7 +398,7 @@ export function WorkoutScreen({
 			return {
 				...ex,
 				exerciseName: newName,
-				swappedFor: permanent ? null : ex.swappedFor ?? ex.plannedExerciseName,
+				swappedFor: permanent ? null : (ex.swappedFor ?? ex.plannedExerciseName),
 				swapReason: permanent ? null : reason,
 				sets: ex.sets.map((s, idx) => {
 					if (s.completed) return s;
@@ -508,83 +525,25 @@ export function WorkoutScreen({
 
 	const swapTarget = activeSession?.exercises.find((e) => e.id === swapTargetId) ?? null;
 
-	// Split Picker View when no workout is active
+	if (draft === undefined || !splits || !allExercises) return null;
+	if (draft && !activeSession)
+		return (
+			<p>
+				A workout is in progress under another account on this device. Switch back in History &amp;
+				AI to resume it.
+			</p>
+		);
 	if (!activeSession) {
 		return (
-			<div className="space-y-5">
-				<div>
-					<h1 className="text-xl font-bold tracking-tight">Start Workout</h1>
-					<p className="text-xs text-zinc-400">
-						Weights &amp; reps prefill automatically from your last session
-					</p>
-				</div>
-
-				{splits.length === 0 ? (
-					<div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 text-center space-y-4">
-						<div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-							<Dumbbell className="w-6 h-6 text-emerald-400" />
-						</div>
-						<div className="space-y-1">
-							<h2 className="font-semibold text-base">Ready to Lift?</h2>
-							<p className="text-xs text-zinc-400">
-								Load your 5-day split (Days 1, 2, 4, 5, 6) with your latest logged
-								weights &amp; reps, or build splits manually.
-							</p>
-						</div>
-						<div className="space-y-2">
-							<button
-								type="button"
-								onClick={() => void handleLoadMyProgram()}
-								className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold inline-flex items-center justify-center gap-2 transition"
-							>
-								<Sparkles className="w-4 h-4" />
-								Load My 5-Day Program (with Latest Logs)
-							</button>
-							<button
-								type="button"
-								onClick={onGoToSplits}
-								className="w-full h-11 rounded-xl bg-zinc-800 text-zinc-200 text-sm font-medium inline-flex items-center justify-center gap-2"
-							>
-								<Layers className="w-4 h-4" />
-								Open Split Editor
-							</button>
-						</div>
-					</div>
-				) : (
-					<div className="space-y-3">
-						{splits.map((split) => {
-							const exList = allExercises.filter((e) => e.split_id === split.id);
-							return (
-								<button
-									key={split.id}
-									type="button"
-									onClick={() => void handleStartSplit(split)}
-									className="w-full bg-zinc-900 hover:bg-zinc-800/80 border border-zinc-800 rounded-2xl p-4 text-left flex items-center justify-between gap-3 active:scale-[0.99] transition"
-								>
-									<div className="min-w-0 space-y-1">
-										<div className="flex items-center gap-2">
-											<span className="font-bold text-lg text-zinc-50">
-												{split.name}
-											</span>
-											<span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 text-xs tabular-nums">
-												{exList.length} exercises
-											</span>
-										</div>
-										<p className="text-xs text-zinc-400 truncate">
-											{exList.length > 0
-												? exList.map((e) => e.name).join(' • ')
-												: 'No exercises yet — tap Splits to add'}
-										</p>
-									</div>
-									<div className="w-11 h-11 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center shrink-0">
-										<Play className="w-5 h-5 fill-current" />
-									</div>
-								</button>
-							);
-						})}
-					</div>
-				)}
-			</div>
+			<Dashboard
+				userId={userId}
+				splits={splits}
+				exercises={allExercises}
+				start={handleStartSplit}
+				edit={onGoToSplits}
+				sync={onTriggerSync}
+				review={onReview}
+			/>
 		);
 	}
 
@@ -632,6 +591,19 @@ export function WorkoutScreen({
 				</div>
 			</div>
 
+			<div className="line text-sm text-zinc-400">
+				<PlateTool />
+				<span>
+					{activeSession.exercises
+						.reduce(
+							(sum, e) =>
+								sum + e.sets.reduce((v, s) => v + (s.completed ? s.weightKg * s.reps : 0), 0),
+							0
+						)
+						.toLocaleString()}{' '}
+					kg lifted
+				</span>
+			</div>
 			{/* Exercise Cards */}
 			<div className="space-y-3">
 				{activeSession.exercises.map((ex) => (
@@ -686,9 +658,7 @@ export function WorkoutScreen({
 				<SwapSheet
 					exercise={swapTarget}
 					onClose={() => setSwapTargetId(null)}
-					onSwapTodayOnly={(newName, reason) =>
-						performSwap(swapTarget.id, newName, reason, false)
-					}
+					onSwapTodayOnly={(newName, reason) => performSwap(swapTarget.id, newName, reason, false)}
 					onUpdateSplitPermanently={(newName, reason) =>
 						performSwap(swapTarget.id, newName, reason, true)
 					}

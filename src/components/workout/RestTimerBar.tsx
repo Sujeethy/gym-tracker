@@ -39,7 +39,7 @@ export function RestTimerBar({
 	}[timer.phase];
 
 	return (
-		<div className="fixed bottom-16 inset-x-0 z-20 px-3 pb-2 pb-safe pointer-events-none">
+		<div className="fixed bottom-16 min-[940px]:bottom-2 inset-x-0 z-20 px-3 pb-2 pb-safe pointer-events-none">
 			<div
 				className={`mx-auto max-w-lg rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden pointer-events-auto transition-colors ${phaseClasses.container}`}
 			>
