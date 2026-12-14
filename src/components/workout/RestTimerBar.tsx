@@ -3,6 +3,7 @@ import { formatMmSs } from '../../lib/restMath';
 import type { RestTimerView } from '../../hooks/useRestTimer';
 
 interface RestTimerBarProps {
+	preview?: string;
 	timer: RestTimerView;
 	onAdd30s: () => void;
 	onToggleMute: () => void;
@@ -10,6 +11,7 @@ interface RestTimerBarProps {
 }
 
 export function RestTimerBar({
+	preview,
 	timer,
 	onAdd30s,
 	onToggleMute,
@@ -43,23 +45,20 @@ export function RestTimerBar({
 			<div
 				className={`mx-auto max-w-lg rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden pointer-events-auto transition-colors ${phaseClasses.container}`}
 			>
+				{preview && <p className="text-xs pt-2 px-3.5 truncate">{preview}</p>}
 				<div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
 					<div className="min-w-0">
 						<div className="flex items-center gap-2">
 							<span className={`text-xs font-bold uppercase tracking-wide ${phaseClasses.badge}`}>
 								{phaseClasses.label}
 							</span>
-							<span className="text-xs text-zinc-400 truncate">
-								• {timer.exerciseName}
-							</span>
+							<span className="text-xs text-zinc-400 truncate">• {timer.exerciseName}</span>
 						</div>
 						<div className="flex items-baseline gap-1.5 mt-0.5 tabular-nums">
 							<span className="text-2xl font-extrabold tracking-tight text-zinc-50">
 								{formatMmSs(timer.elapsedSec)}
 							</span>
-							<span className="text-xs text-zinc-400">
-								/ {formatMmSs(timer.targetSec)}
-							</span>
+							<span className="text-xs text-zinc-400">/ {formatMmSs(timer.targetSec)}</span>
 						</div>
 					</div>
 

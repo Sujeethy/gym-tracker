@@ -1,8 +1,13 @@
+import { comparable, gear, setRecord } from '../../lib/athlete';
+import { updateProfile, useAthlete } from '../../hooks/useAthlete';
+import { Celebration, Recap, feedback } from '../athlete/Rewards';
+import { SessionTools } from './LiftTools';
+import { dayKey } from '../../lib/training';
 import { useMemo, useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
-import { db, getLastSetsForExercise } from '../../lib/db';
+import { db } from '../../lib/db';
 import { personalBest } from '../../lib/planner';
 import { Dashboard } from './Dashboard';
 import { PlateTool } from './Tools';
@@ -28,6 +33,7 @@ import { SwapSheet } from './SwapSheet';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface WorkoutScreenProps {
+	onAthlete: () => void;
 	onReview: () => void;
 	userId: string;
 	onGoToSplits: () => void;
@@ -37,6 +43,7 @@ interface WorkoutScreenProps {
 }
 
 export function WorkoutScreen({
+	onAthlete,
 	userId,
 	onReview,
 	onGoToSplits,
@@ -67,33 +74,42 @@ export function WorkoutScreen({
 
 	const [focus, setFocus] = useState<string | null>(null);
 	const [step, setStep] = useState(() => Number(localStorage.getItem('step:' + userId)) || 2.5);
-	const prior = useLiveQuery(
-		() => db.workoutSets.where('user_id').equals(userId).reverse().sortBy('completed_at'),
-		[userId],
-		[]
-	);
-	const history = useMemo(() => {
-		const byName = new Map<string, WorkoutSet[]>();
-		for (const set of prior) {
-			const key = set.exercise_name.toLowerCase().trim();
-			if (!byName.has(key)) byName.set(key, []);
-			byName.get(key)!.push(set);
-		}
-		return byName;
-	}, [prior]);
+	const { stats, p, sets: prior, today, ready } = useAthlete(userId);
+	const [toast, notify] = useState('');
+	const [finished, recap] = useState('');
+	const [undo, remember] = useState<ActiveWorkoutSession | null>(null);
+	const pastName = useMemo(() => {
+		const cache = new Map<string, WorkoutSet[]>();
+		return (name: string, kind = 'Working', side = 'Both') => {
+			const key = JSON.stringify([name, kind, side]);
+			if (!cache.has(key))
+				cache.set(key, prior.filter((s) => comparable(p, s, name, kind, side)).reverse());
+			return cache.get(key)!;
+		};
+	}, [prior, p]);
+	const lastFor = (name: string) => {
+		const rows = pastName(name);
+		return rows
+			.filter((s) => s.session_id === rows[0]?.session_id)
+			.sort((a, b) => a.set_number - b.set_number);
+	};
+	const light =
+		!!p.block?.light &&
+		dayKey(today) >= dayKey(new Date(p.block.start + 'T12:00'), (p.block.weeks - 1) * 7) &&
+		dayKey(today) < dayKey(new Date(p.block.start + 'T12:00'), p.block.weeks * 7);
 	const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
 	const [showSummary, setShowSummary] = useState(false);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
 	const [workoutElapsedTick, setWorkoutElapsedTick] = useState(() => Date.now());
 
 	const markAlerted = useCallback(async () => {
-		const cur = await db.activeSession.get('current');
-		if (!cur) return;
-		await db.activeSession.put({
-			...cur,
-			restTimer: { ...cur.restTimer, alerted: true },
-		});
-	}, []);
+		await db.activeSession
+			.where('id')
+			.equals('current')
+			.modify((draft) => {
+				if (draft.userId === userId) draft.restTimer.alerted = true;
+			});
+	}, [userId]);
 
 	const restTimerView = useRestTimer(activeSession?.restTimer, markAlerted);
 
@@ -123,7 +139,7 @@ export function WorkoutScreen({
 		exerciseName: string,
 		targetSets: number
 	): Promise<ActiveSetDraft[]> {
-		const lastSets = await getLastSetsForExercise(userId, exerciseName);
+		const lastSets = lastFor(exerciseName);
 		const defaultWeight = lastSets[0]?.weight_kg ?? 0;
 		const defaultReps = lastSets[0]?.reps ?? 10;
 
@@ -148,7 +164,8 @@ export function WorkoutScreen({
 	async function handleStartSplit(
 		split: Split,
 		splitExs: SplitExercise[],
-		install: { splits: Split[]; exercises: SplitExercise[] } | null
+		install: { splits: Split[]; exercises: SplitExercise[] } | null,
+		shortened = false
 	) {
 		const exerciseDrafts: ActiveExerciseDraft[] = await Promise.all(
 			splitExs.map(async (ex) => {
@@ -183,6 +200,7 @@ export function WorkoutScreen({
 		const session: ActiveWorkoutSession = {
 			id: 'current',
 			sessionId: crypto.randomUUID(),
+			shortened,
 			userId,
 			splitId: split.id,
 			splitName: split.name,
@@ -236,6 +254,7 @@ export function WorkoutScreen({
 		patch: Partial<ActiveSetDraft>
 	) {
 		if (!activeSession) return;
+		remember(null);
 		// Merge rapid edits into the latest draft instead of writing a stale screen snapshot.
 		await db.activeSession
 			.where('id')
@@ -250,7 +269,14 @@ export function WorkoutScreen({
 	}
 
 	async function handleToggleCompleteSet(exerciseDraftId: string, setId: string) {
-		if (!activeSession) return;
+		// Wait for queued field edits before marking a set and computing records.
+		const activeSession = await db.activeSession.get('current');
+		if (
+			!activeSession ||
+			activeSession.userId !== userId ||
+			activeSession.sessionId !== draft?.sessionId
+		)
+			return;
 		const nowMs = Date.now();
 		const nowIso = new Date(nowMs).toISOString();
 
@@ -259,6 +285,47 @@ export function WorkoutScreen({
 		if (!targetEx || !targetSet) return;
 
 		const markingDone = !targetSet.completed;
+		const priorSets = pastName(targetEx.exerciseName, targetSet.kind, targetSet.side);
+		const existingMax = Math.max(0, ...priorSets.map((s) => s.weight_kg));
+		if (markingDone && targetSet.reps < 1) {
+			notify('Enter at least one rep');
+			return;
+		}
+		if (
+			markingDone &&
+			((existingMax > 0 && targetSet.weightKg > existingMax * 1.35) || targetSet.reps > 60) &&
+			!confirm(
+				'Unusual jump. Confirm ' +
+					targetSet.weightKg +
+					' kg × ' +
+					targetSet.reps +
+					' before logging?'
+			)
+		)
+			return;
+		remember(activeSession);
+		notify('');
+		const earlier = targetEx.sets.filter(
+			(s) =>
+				s.completed &&
+				s.id !== setId &&
+				(s.kind ?? 'Working') === (targetSet.kind ?? 'Working') &&
+				(s.side ?? 'Both') === (targetSet.side ?? 'Both')
+		);
+		const record = priorSets.length
+			? setRecord(targetSet.weightKg, targetSet.reps, [
+					...priorSets,
+					...earlier.map((s) => ({ ...priorSets[0], weight_kg: s.weightKg, reps: s.reps })),
+				])
+			: null;
+		const partner = activeSession.exercises.find(
+			(e) => e.id === activeSession.pairs?.[targetEx.id]
+		);
+		const paired = partner?.sets.some((s) => !s.completed);
+		const skipTimer =
+			paired &&
+			partner!.sets.filter((s) => s.completed).length <=
+				targetEx.sets.filter((s) => s.completed).length;
 		if (markingDone) {
 			unlockAudio();
 		}
@@ -288,7 +355,7 @@ export function WorkoutScreen({
 
 		const nextTimer = markingDone
 			? {
-					startedAt: nowMs,
+					startedAt: skipTimer ? null : nowMs,
 					targetSec: targetEx.targetRestSec,
 					exerciseName: targetEx.exerciseName,
 					alerted: false,
@@ -302,8 +369,12 @@ export function WorkoutScreen({
 			exercises: nextExercises,
 			restTimer: nextTimer,
 		});
+		if (markingDone && paired) setFocus(partner!.id);
+		if (markingDone && record && !p.quiet) {
+			feedback(p);
+			notify(record.title + ' · ' + targetEx.exerciseName + '\n' + record.detail);
+		}
 	}
-
 	async function handleToggleCompleteWarmup(exerciseDraftId: string, warmupId: string) {
 		if (!activeSession) return;
 		const nowMs = Date.now();
@@ -349,6 +420,7 @@ export function WorkoutScreen({
 	}
 
 	async function handleAddFeeler(exerciseDraftId: string) {
+		remember(activeSession);
 		if (!activeSession) return;
 		const nextExercises = activeSession.exercises.map((ex) => {
 			if (ex.id !== exerciseDraftId) return ex;
@@ -371,6 +443,7 @@ export function WorkoutScreen({
 	}
 
 	async function handleAddSet(exerciseDraftId: string) {
+		remember(activeSession);
 		if (!activeSession) return;
 		const nextExercises = activeSession.exercises.map((ex) => {
 			if (ex.id !== exerciseDraftId) return ex;
@@ -407,8 +480,9 @@ export function WorkoutScreen({
 		const targetEx = activeSession.exercises.find((e) => e.id === exerciseDraftId);
 		if (!targetEx) return;
 
-		const lastSets = await getLastSetsForExercise(userId, newName);
+		const lastSets = lastFor(newName);
 
+		remember(activeSession);
 		const finished = targetEx.sets.filter((s) => s.completed);
 		const nextExercises = activeSession.exercises.flatMap((ex): ActiveExerciseDraft[] => {
 			if (ex.id !== exerciseDraftId) return [ex];
@@ -486,7 +560,13 @@ export function WorkoutScreen({
 	}
 
 	async function handleFinishWorkout(sessionNote: string) {
-		if (!activeSession) return;
+		const activeSession = await db.activeSession.get('current');
+		if (
+			!activeSession ||
+			activeSession.userId !== userId ||
+			activeSession.sessionId !== draft?.sessionId
+		)
+			return;
 		const endedAtIso = new Date().toISOString();
 		const summary = computeSessionSummary(
 			activeSession.startedAt,
@@ -537,9 +617,34 @@ export function WorkoutScreen({
 			db.workoutSets,
 			db.activeSession,
 			db.syncQueue,
+			db.appMeta,
 			async () => {
-				await db.workoutSessions.put(sessionRecord);
-				await db.workoutSets.bulkPut(setRecords);
+				if ((await db.activeSession.get('current'))?.sessionId !== activeSession.sessionId)
+					throw Error('Draft changed');
+				await updateProfile(userId, (v) => {
+					const tags = { ...v.tags };
+					for (const ex of activeSession.exercises)
+						for (const set of ex.sets)
+							if (set.completed)
+								tags[set.id] = {
+									kind: set.kind || 'Working',
+									side: set.side || 'Both',
+									gym: v.gym || 'Home gym',
+									unit: gear(v, ex.exerciseName).unit,
+								};
+					const full =
+						!activeSession.shortened &&
+						activeSession.exercises.every(
+							(e) => e.sets.filter((s) => s.completed).length >= e.targetSets
+						);
+					return {
+						...v,
+						tags,
+						perfect: full ? [...(v.perfect ?? []), sessionRecord.id] : v.perfect,
+					};
+				});
+				await db.workoutSessions.add(sessionRecord);
+				await db.workoutSets.bulkAdd(setRecords);
 				await enqueueMutation('upsert', 'workout_sessions', sessionRecord.id, {
 					...sessionRecord,
 				});
@@ -550,6 +655,9 @@ export function WorkoutScreen({
 			}
 		);
 
+		recap(sessionRecord.id);
+		remember(null);
+		notify('');
 		setFocus(null);
 		setShowSummary(false);
 		onTriggerSync();
@@ -558,12 +666,14 @@ export function WorkoutScreen({
 	async function handleDiscardWorkout() {
 		await db.activeSession.delete('current');
 		setFocus(null);
+		remember(null);
+		notify('');
 		setConfirmDiscard(false);
 	}
 
 	const swapTarget = activeSession?.exercises.find((e) => e.id === swapTargetId) ?? null;
 
-	if (draft === undefined || !splits || !allExercises) return null;
+	if (!ready || draft === undefined || !splits || !allExercises) return null;
 	if (draft && !activeSession)
 		return (
 			<p>
@@ -573,23 +683,47 @@ export function WorkoutScreen({
 		);
 	if (!activeSession) {
 		return (
-			<Dashboard
-				userId={userId}
-				splits={splits}
-				exercises={allExercises}
-				start={handleStartSplit}
-				edit={onGoToSplits}
-				sync={onTriggerSync}
-				review={onReview}
-			/>
+			<>
+				{finished && !p.quiet && (
+					<Recap eventId={finished} stats={stats} p={p} close={() => recap('')} />
+				)}
+				<Dashboard
+					onAthlete={onAthlete}
+					userId={userId}
+					splits={splits}
+					exercises={allExercises}
+					start={handleStartSplit}
+					edit={onGoToSplits}
+					sync={onTriggerSync}
+					review={onReview}
+				/>
+			</>
 		);
 	}
 
 	const lifts = activeSession.exercises;
-	const past = (ex: ActiveExerciseDraft) => history.get(ex.exerciseName.toLowerCase().trim()) ?? [];
+	const past = (ex: ActiveExerciseDraft) => pastName(ex.exerciseName);
 	const records = lifts.filter((ex) => personalBest(ex, past(ex)));
 	const total = lifts.reduce((n, ex) => n + ex.sets.length, 0);
+	const left = lifts.reduce((n, e) => n + e.sets.filter((s) => !s.completed).length, 0);
+	const lastSession = stats.events
+		.slice()
+		.reverse()
+		.find((e) => e.session.split_id === activeSession.splitId);
+	const seconds = lastSession
+		? Math.min(480, Math.max(25, lastSession.session.total_duration_sec / lastSession.work.length))
+		: 0;
+	const remaining = seconds
+		? seconds * left
+		: lifts.reduce(
+				(n, e) => n + e.sets.filter((s) => !s.completed).length * (e.targetRestSec + 35),
+				0
+			);
 	const index = lifts.findIndex((ex) => ex.id === focus);
+	const upcomingLift = lifts[index]?.sets.some((s) => !s.completed)
+		? lifts[index]
+		: lifts.find((e) => e.sets.some((s) => !s.completed));
+	const nextSet = upcomingLift?.sets.find((s) => !s.completed);
 	const sessionElapsedSec = computeElapsedSec(
 		new Date(activeSession.startedAt).getTime(),
 		workoutElapsedTick
@@ -601,6 +735,7 @@ export function WorkoutScreen({
 
 	return (
 		<div className="space-y-4">
+			{toast && <Celebration key={toast} p={p} message={toast} clear={() => notify('')} />}
 			{/* Active Session Header */}
 			<div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
 				<div className="min-w-0">
@@ -658,6 +793,37 @@ export function WorkoutScreen({
 						{index >= 0 ? 'Show all' : 'Focus mode'}
 					</button>
 				</div>
+				<div className="line mt-2">
+					<SessionTools
+						session={activeSession}
+						p={p}
+						step={step}
+						apply={(value) => {
+							remember(activeSession);
+							void db.activeSession.put(value);
+						}}
+					/>
+					{undo?.sessionId === activeSession.sessionId && (
+						<button
+							className="link"
+							onClick={async () => {
+								await db.activeSession.put(undo);
+								remember(null);
+								notify('');
+							}}
+						>
+							Undo
+						</button>
+					)}
+					<span className="fine">
+						Finish ~
+						{new Date(workoutElapsedTick + remaining * 1000).toLocaleTimeString([], {
+							hour: '2-digit',
+							minute: '2-digit',
+						})}
+					</span>
+				</div>
+				{light && <p className="fine">Lighter week · progression prompts paused.</p>}
 				<div className="segments">
 					{lifts.map((ex, i) => (
 						<button
@@ -736,7 +902,21 @@ export function WorkoutScreen({
 						key={ex.id}
 						exercise={ex}
 						history={past(ex)}
-						step={step}
+						step={gear(p, ex.exerciseName).step || step}
+						p={p}
+						uid={userId}
+						light={light}
+						onRamp={(id, value) => {
+							void db.activeSession
+								.where('id')
+								.equals('current')
+								.modify((d) => {
+									const w = d.exercises
+										.find((e) => e.id === ex.id)
+										?.warmups?.find((w) => w.id === id);
+									if (w) w.prescription = value;
+								});
+						}}
 						onRepeat={async () => {
 							await db.activeSession
 								.where('id')
@@ -764,6 +944,18 @@ export function WorkoutScreen({
 
 			{/* Sticky Rest Timer Bar */}
 			<RestTimerBar
+				preview={
+					nextSet && upcomingLift
+						? 'Next · ' +
+							upcomingLift.exerciseName +
+							' · ' +
+							nextSet.weightKg +
+							' kg × ' +
+							nextSet.reps +
+							(nextSet.lastReps ? ' · Last ' + nextSet.lastReps : '') +
+							(p.privacy ? '' : ' · ' + gear(p, upcomingLift.exerciseName).cue)
+						: 'All sets logged'
+				}
 				timer={restTimerView}
 				onAdd30s={() => {
 					void db.activeSession.put({

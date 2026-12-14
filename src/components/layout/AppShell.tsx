@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+	Medal,
 	AlertTriangle,
 	Cloud,
 	CloudOff,
@@ -16,6 +17,9 @@ import {
 import type { AppTab, SyncStatus } from '../../types/domain';
 
 interface AppShellProps {
+	theme?: string;
+	privacy?: boolean;
+	simple?: boolean;
 	activeTab: AppTab;
 	onSelectTab: (tab: AppTab) => void;
 	syncStatus: SyncStatus;
@@ -33,6 +37,9 @@ interface AppShellProps {
 }
 
 export function AppShell({
+	theme,
+	privacy,
+	simple,
 	activeTab,
 	onSelectTab,
 	syncStatus,
@@ -75,7 +82,10 @@ export function AppShell({
 				);
 			case 'local_only':
 				return (
-					<button onClick={()=>onSelectTab("history")} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
+					<button
+						onClick={() => onSelectTab('history')}
+						className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700"
+					>
 						<HardDrive className="w-3.5 h-3.5 text-zinc-400" />
 						Local only
 					</button>
@@ -96,11 +106,19 @@ export function AppShell({
 	};
 
 	return (
-		<div className="min-h-dvh bg-zinc-950 text-zinc-50 flex flex-col">
+		<div
+			data-theme={theme}
+			data-private={privacy}
+			data-simple={simple}
+			className="min-h-dvh bg-zinc-950 text-zinc-50 flex flex-col"
+		>
 			{/* Top Header */}
 			<header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-900 pt-safe">
 				<div className="mast">
-					<button className="brand" onClick={()=>onSelectTab('workout')}><Dumbbell size={29} strokeWidth={3}/>IronLog</button>
+					<button className="brand" onClick={() => onSelectTab('workout')}>
+						<Dumbbell size={29} strokeWidth={3} />
+						IronLog
+					</button>
 					<div className="flex items-center gap-2 shrink-0">
 						{wakeLock?.hasActiveWorkout && wakeLock.supported && (
 							<button
@@ -154,16 +172,13 @@ export function AppShell({
 
 			{/* Main Content */}
 			<main
-				className={`flex-1 mx-auto w-full max-w-lg px-4 pt-4 ${
-					hasStickyBar ? 'pb-44' : 'pb-24'
-				}`}
+				className={`flex-1 mx-auto w-full max-w-lg px-4 pt-4 ${hasStickyBar ? 'pb-44' : 'pb-24'}`}
 			>
 				{children}
 			</main>
 
-			{/* Bottom 4-Tab Thumb Navigation */}
 			<nav className="navigation fixed bottom-0 inset-x-0 z-30 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
-				<div className="mx-auto max-w-lg grid grid-cols-4 h-16">
+				<div className="mx-auto max-w-lg grid grid-cols-5 h-16">
 					<TabButton
 						active={activeTab === 'workout'}
 						onClick={() => onSelectTab('workout')}
@@ -175,6 +190,12 @@ export function AppShell({
 						onClick={() => onSelectTab('splits')}
 						icon={<Layers className="w-5 h-5" />}
 						label="Splits"
+					/>
+					<TabButton
+						active={activeTab === 'athlete'}
+						onClick={() => onSelectTab('athlete')}
+						icon={<Medal className="w-5 h-5" />}
+						label="Athlete"
 					/>
 					<TabButton
 						active={activeTab === 'progress'}
@@ -205,8 +226,11 @@ function TabButton({ active, onClick, icon, label }: TabButtonProps) {
 	return (
 		<button
 			type="button"
-			onClick={onClick}
-			aria-current={active ? "page" : undefined}
+			onClick={() => {
+				onClick();
+				window.scrollTo(0, 0);
+			}}
+			aria-current={active ? 'page' : undefined}
 			className={`flex flex-col items-center justify-center gap-1 text-xs font-medium transition active:scale-95 ${
 				active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'
 			}`}

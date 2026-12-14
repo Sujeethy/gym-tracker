@@ -1,9 +1,31 @@
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import { ArrowLeftRight, Check, Clock, MessageSquare, Minus, Plus } from 'lucide-react';
-import { personalBest, progression } from '../../lib/planner';
+import { Equipment, Target } from './LiftTools';
+import { gear, type Profile } from '../../lib/athlete';
+import { personalBest } from '../../lib/planner';
 import type { ActiveExerciseDraft, ActiveSetDraft, WorkoutSet } from '../../types/domain';
 
+// Keep keystrokes and decimal entries stable while IndexedDB publishes earlier edits.
+function SetInput({ value, onChange, ...props }: ComponentProps<'input'>) {
+	const [typing, setTyping] = useState<string | null>(null);
+	return (
+		<input
+			{...props}
+			value={typing ?? value}
+			onChange={(event) => {
+				setTyping(event.currentTarget.value);
+				onChange?.(event);
+			}}
+			onBlur={() => setTyping(null)}
+		/>
+	);
+}
+
 interface ExerciseCardProps {
+	uid: string;
+	p: Profile;
+	light: boolean;
+	onRamp: (id: string, text: string) => void;
 	history: WorkoutSet[];
 	step: number;
 	onRepeat: () => void;
@@ -17,6 +39,10 @@ interface ExerciseCardProps {
 }
 
 export function ExerciseCard({
+	uid,
+	p,
+	light,
+	onRamp,
 	history,
 	step,
 	onRepeat,
@@ -31,7 +57,7 @@ export function ExerciseCard({
 	const [expandedNoteSetId, setExpandedNoteSetId] = useState<string | null>(null);
 	const completedCount = exercise.sets.filter((s) => s.completed).length;
 	const record = personalBest(exercise, history);
-	const hint = progression(exercise, history);
+	const info = gear(p, exercise.exerciseName);
 	const last = history.filter((s) => s.session_id === history[0]?.session_id);
 	const warmups = exercise.warmups ?? [];
 
@@ -59,11 +85,12 @@ export function ExerciseCard({
 							{exercise.swapReason ? ` • ${exercise.swapReason}` : ''}
 						</p>
 					)}
-					{exercise.notes && <p className="mt-1 text-xs text-zinc-500">{exercise.notes}</p>}
+					{exercise.notes && <p className="private mt-1 text-xs text-zinc-500">{exercise.notes}</p>}
 				</div>
 
 				<button
 					type="button"
+					disabled={completedCount === exercise.sets.length}
 					onClick={onOpenSwap}
 					className="h-9 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition"
 				>
@@ -72,6 +99,21 @@ export function ExerciseCard({
 				</button>
 			</div>
 
+			<div className="line fine">
+				<Equipment name={exercise.exerciseName} uid={uid} p={p} />
+				<span>
+					{info.unit} · ±{step} kg
+				</span>
+			</div>
+			{info.cue && <p className="fine private">{info.cue}</p>}
+			{!info.available && <p className="fine">Unavailable here · consider a swap.</p>}
+			<Target
+				exercise={exercise}
+				history={history}
+				step={step}
+				light={light}
+				apply={(id, weightKg, reps) => onUpdateSet(id, { weightKg, reps })}
+			/>
 			{record && (
 				<div className="record" role="status">
 					★ {record}
@@ -79,7 +121,7 @@ export function ExerciseCard({
 			)}
 			{last.length > 0 && (
 				<details className="last-lift">
-					<summary>{hint ?? 'Last session'} · View sets</summary>
+					<summary>Last session · View sets</summary>
 					{last
 						.slice()
 						.reverse()
@@ -116,7 +158,20 @@ export function ExerciseCard({
 									{w.label}
 								</span>
 								<div className="min-w-0">
-									<p className="text-xs font-medium text-zinc-200 truncate">{w.prescription}</p>
+									<p className="text-xs font-medium text-zinc-200 truncate">
+										{w.label.startsWith('Ramp') ? (
+											<button
+												onClick={() => {
+													const value = prompt('Warm-up load and reps', w.prescription);
+													if (value) onRamp(w.id, value);
+												}}
+											>
+												{w.prescription} ✎
+											</button>
+										) : (
+											w.prescription
+										)}
+									</p>
 									<p className="text-[11px] text-zinc-500 tabular-nums">
 										Rest {w.targetRestSec}s timer
 									</p>
@@ -195,17 +250,19 @@ export function ExerciseCard({
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											disabled={s.completed}
 											aria-label="Decrease weight"
 										>
 											<Minus className="w-3.5 h-3.5" />
 										</button>
-										<input
+										<SetInput
 											type="number"
 											inputMode="decimal"
 											step="0.01"
 											aria-label="Weight in kg"
 											onFocus={(e) => e.currentTarget.select()}
 											value={s.weightKg}
+											disabled={s.completed}
 											onChange={(e) =>
 												onUpdateSet(s.id, {
 													weightKg: Math.max(0, Number(e.target.value) || 0),
@@ -221,6 +278,7 @@ export function ExerciseCard({
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											disabled={s.completed}
 											aria-label="Increase weight"
 										>
 											<Plus className="w-3.5 h-3.5" />
@@ -242,16 +300,18 @@ export function ExerciseCard({
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											disabled={s.completed}
 											aria-label="Decrease reps"
 										>
 											<Minus className="w-3.5 h-3.5" />
 										</button>
-										<input
+										<SetInput
 											type="number"
 											inputMode="numeric"
 											aria-label="Reps"
 											onFocus={(e) => e.currentTarget.select()}
 											value={s.reps}
+											disabled={s.completed}
 											onChange={(e) =>
 												onUpdateSet(s.id, {
 													reps: Math.max(0, Math.round(Number(e.target.value) || 0)),
@@ -267,6 +327,7 @@ export function ExerciseCard({
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
+											disabled={s.completed}
 											aria-label="Increase reps"
 										>
 											<Plus className="w-3.5 h-3.5" />
@@ -291,8 +352,30 @@ export function ExerciseCard({
 								</div>
 							</div>
 
+							<div className="set-config">
+								<select
+									aria-label="Set type"
+									disabled={s.completed}
+									value={s.kind || 'Working'}
+									onChange={(e) => onUpdateSet(s.id, { kind: e.target.value })}
+								>
+									{['Working', 'Top set', 'Back-off', 'Drop', 'Rest-pause'].map((k) => (
+										<option key={k}>{k}</option>
+									))}
+								</select>
+								<select
+									aria-label="Side"
+									disabled={s.completed}
+									value={s.side || 'Both'}
+									onChange={(e) => onUpdateSet(s.id, { side: e.target.value })}
+								>
+									{['Both', 'Left', 'Right'].map((k) => (
+										<option key={k}>{k}</option>
+									))}
+								</select>
+							</div>
 							{showNote && (
-								<div className="flex gap-2 pt-1">
+								<div className="private flex gap-2 pt-1">
 									<input
 										type="number"
 										inputMode="decimal"
@@ -305,7 +388,10 @@ export function ExerciseCard({
 										value={s.rir ?? ''}
 										onChange={(e) =>
 											onUpdateSet(s.id, {
-												rir: e.target.value === '' ? null : Number(e.target.value),
+												rir:
+													e.target.value === ''
+														? null
+														: Math.max(0, Math.min(10, Number(e.target.value))),
 											})
 										}
 										className="w-16 h-9 px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-center tabular-nums focus:outline-none focus:border-emerald-500"

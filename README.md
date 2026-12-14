@@ -4,6 +4,13 @@ Mobile-first, dark-mode React PWA backed directly by Supabase (zero backend serv
 
 - **Live Mobile PWA URL:** https://sujeethy.github.io/gym-tracker/
 
+## Athlete mode
+
+- **Muscles** shows direct and supporting sets across 19 areas. The trend compares the two most recent matching sessions in the selected window, using the heaviest set and breaking ties by reps. A percentage needs matching reps or matching load. A single session establishes a baseline. This measures gym performance, not muscle size. Set the gym and weight convention before logging.
+- **Profile** stores measurements and photo comparisons locally. Shoulder and chest ratios use waist measurements from the same entry. Screen privacy hides sensitive fields visually. It does not encrypt the database.
+- **Rewards** recalculates from saved workouts, including earlier device workouts. Imported baseline sessions provide comparisons without awarding XP. Corrections can change records and rank.
+- **History & AI** offers plain and passphrase-encrypted exports. Keep the passphrase separately. Preview a merge to add missing workouts and check-ins while keeping current records, settings and draft. Photos need their own backup.
+
 ## Quick Setup
 
 1. **Install & run locally:**
@@ -35,7 +42,7 @@ npm run build
 
 Keep the same Pages origin, browser profile, Supabase project and account. Finish syncing the old version and take a database backup before upgrading. Do not clear site storage, import a baseline again or replace existing splits. Run [upgrade.sql](supabase/upgrade.sql) once in the existing project's SQL Editor. It adds check_ins and a read-only report function. No workout rows need conversion. The local version 2 database adds one object store. A missing cloud check-in table leaves check-ins queued locally. Retry after installing the upgrade.
 
-After deployment, compare your last logged session, set count and weights in History & AI with the prior record. Download the device JSON there for a private snapshot of cached splits, exercises, sessions, sets, active draft and check-ins. This export excludes credentials, pending queue metadata and any history outside the local cache. A fresh device pulls the last 90 days of workouts. Use History & AI → Restore backup on an empty device to restore a device-only export. Existing local records, pending changes or an active draft prevent restoration. The backup includes schedule and nutrition goals. Weekly goal and step size are separate device preferences.
+After deployment, compare your last logged session, set count and weights in History & AI with the prior record. Download the device JSON there for a private snapshot of cached splits, exercises, sessions, sets, active draft and check-ins. This export excludes credentials, pending queue metadata and any history outside the local cache. A fresh device pulls the last 90 days of workouts. Use History & AI → Verify, restore or merge backup to restore a device-only export. Existing local records, pending changes or an active draft prevent restoration. The backup includes schedule and nutrition goals. The athlete profile, equipment tags and journal are local and included in new backups. Photos, correction audit history and the global step size stay on the device.
 
 Training schedules numbered splits by local weekday with Monday as Day 1. The calendar supports weekly edits and date overrides on this device. Rest days leave every workout available. Focus mode displays one lift at a time. Personal records compare a completed set with prior recorded sessions. Progress charts aggregate by local Monday and include the current partial week. The weekly target defaults to five sessions and is editable per device. Daily check-ins use local calendar dates. Saving again for a date updates that day's measurements. The change compares two consecutive seven-day averages using available measurements only. Sync before editing the same date on another device, since the last upload wins.
 

@@ -1,3 +1,4 @@
+import { setRecord } from './athlete';
 import type { Split, WorkoutSet, ActiveExerciseDraft } from '../types/domain';
 import { dayKey } from './training';
 
@@ -48,17 +49,14 @@ export function upcoming(plan: Split[], schedule: Schedule, date: Date) {
 }
 
 export function personalBest(ex: ActiveExerciseDraft, history: WorkoutSet[]) {
-	if (!history.length) return null;
-	const prior = Math.max(...history.map((s) => s.weight_kg));
-	const best = ex.sets
-		.filter((s) => s.completed && s.reps > 0)
-		.sort((a, b) => b.weightKg - a.weightKg || b.reps - a.reps)[0];
-	if (!best) return null;
-	if (best.weightKg > prior) return 'Weight PR · ' + best.weightKg + ' kg';
-	const comparable = history.filter((s) => s.weight_kg === best.weightKg);
-	if (comparable.length && best.reps > Math.max(...comparable.map((s) => s.reps)))
-		return 'Rep PR · ' + best.reps + ' at ' + best.weightKg + ' kg';
-	return null;
+	const records = ex.sets
+		.filter(
+			(s) => s.completed && (!s.kind || s.kind === 'Working') && (!s.side || s.side === 'Both')
+		)
+		.map((s) => setRecord(s.weightKg, s.reps, history))
+		.filter((r) => r !== null)
+		.sort((a, b) => b.xp - a.xp);
+	return records[0] ? records[0].title + ' · ' + records[0].detail : null;
 }
 
 export function progression(ex: ActiveExerciseDraft, history: WorkoutSet[]) {

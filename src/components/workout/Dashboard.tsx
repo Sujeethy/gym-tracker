@@ -16,6 +16,9 @@ import {
 	Target,
 	Timer,
 } from 'lucide-react';
+import { gear, comparable, nextGoal } from '../../lib/athlete';
+import { useAthlete, updateProfile } from '../../hooks/useAthlete';
+import { RankCard } from '../athlete/Rewards';
 import { Planner, useToday } from './Planner';
 import { Fuel } from './Fuel';
 import { planned, upcoming, scheduleKey, type Schedule } from '../../lib/planner';
@@ -69,20 +72,32 @@ function WeightChart({ rows }: { rows: { kg: number; day: string }[] }) {
 }
 
 interface Props {
+	onAthlete: () => void;
 	userId: string;
 	splits: Split[];
 	exercises: SplitExercise[];
 	start: (
 		s: Split,
 		list: SplitExercise[],
-		install: { splits: Split[]; exercises: SplitExercise[] } | null
+		install: { splits: Split[]; exercises: SplitExercise[] } | null,
+		shortened?: boolean
 	) => Promise<void>;
 	edit: () => void;
 	sync: () => void;
 	review: () => void;
 }
 
-export function Dashboard({ userId, splits, exercises, start, edit, sync, review }: Props) {
+export function Dashboard({
+	onAthlete,
+	userId,
+	splits,
+	exercises,
+	start,
+	edit,
+	sync,
+	review,
+}: Props) {
+	const { p, stats } = useAthlete(userId);
 	const sessions = useLiveQuery(
 		() => db.workoutSessions.where('user_id').equals(userId).reverse().sortBy('started_at'),
 		[userId],
@@ -108,13 +123,14 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
 	const goalKey = 'weeklyGoal:' + userId;
-	const [goal, setGoal] = useState(() => {
+	const [localGoal, setGoal] = useState(() => {
 		try {
 			return Number(localStorage.getItem(goalKey)) || 5;
 		} catch {
 			return 5;
 		}
 	});
+	const goal = p.goal ?? localGoal;
 	const today = useToday();
 	const [calendarDay, setCalendarDay] = useState(dayKey(today));
 	const key = scheduleKey(userId);
@@ -147,7 +163,26 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 	const priorVolume = sets
 		.filter((s) => previousIds.has(s.session_id))
 		.reduce((n, s) => n + s.weight_kg * s.reps, 0);
-	const items = list(next);
+	const [budget, setBudget] = useState(0);
+	const full = list(next);
+	const pinned = full.filter((e) => gear(p, e.name).pinned);
+	const cost = (e: SplitExercise) => e.target_sets * (35 + e.target_rest_sec);
+	let available = budget * 60 - pinned.reduce((n, e) => n + cost(e), 0);
+	const items = !budget
+		? full
+		: full.filter((e, i) => {
+				const info = gear(p, e.name);
+				if (info.pinned) return true;
+				if (!info.available) return false;
+				if (cost(e) <= available || (!pinned.length && i === 0)) {
+					available -= cost(e);
+					return true;
+				}
+				return false;
+			});
+	const backup = useLiveQuery(() => db.appMeta.get('backup:' + userId), [userId]);
+	const unprotected = sessions.filter((s) => !backup || s.ended_at > backup.value).length;
+
 	const trend = weightTrend(rows, today);
 	const latest = rows.at(-1);
 	const title = (s: Split) => s.name.replace(/^Day \d+ — /, '');
@@ -158,7 +193,8 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 	const begin = async () => {
 		setBusy(true);
 		try {
-			await start(next, items, seed);
+			await start(next, items, seed, items.length < full.length);
+			setBudget(0);
 		} catch {
 			setError('Couldn’t start. Check your saved splits and active workout before retrying.');
 			setBusy(false);
@@ -166,6 +202,7 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 	};
 	const close = () => {
 		select(undefined);
+		setBudget(0);
 		show(null);
 	};
 	return (
@@ -178,11 +215,17 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 						{today.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
 					</p>
 				</div>
-				<button className="secondary" onClick={() => show('check')}>
+				<button className="secondary private" onClick={() => show('check')}>
 					<Plus size={18} />
 					Log check-in
 				</button>
 			</div>
+			<RankCard p={p} stats={stats} open={onAthlete} />
+			{unprotected >= 5 && (
+				<button className="link mb-4" onClick={review}>
+					{unprotected} sessions since last backup export · Back up now
+				</button>
+			)}
 			<div className="board">
 				<section className="hero">
 					<div className="eyebrow">
@@ -193,7 +236,7 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 					{scheduled ? (
 						<p>
 							<Dumbbell size={17} />
-							{items.length} exercises <Layers3 size={17} />
+							{full.length} exercises <Layers3 size={17} />
 							{count(scheduled)} sets
 						</p>
 					) : (
@@ -209,7 +252,7 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 						onClick={() =>
 							!scheduled
 								? openCalendar(dayKey(today))
-								: !items.length
+								: !full.length
 									? edit()
 									: completed
 										? openCalendar(dayKey(today))
@@ -229,6 +272,11 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 										? 'View today’s log'
 										: 'Start workout'}
 					</button>
+					{scheduled && !preview && (
+						<button className="briefing" onClick={() => show('plan')}>
+							Last time & short sessions
+						</button>
+					)}
 					{error && !modal && <p role="alert">{error}</p>}
 				</section>
 				<section className="panel week">
@@ -434,6 +482,8 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 							onChange={(e) => {
 								localStorage.setItem(goalKey, e.target.value);
 								setGoal(+e.target.value);
+								const n = +e.target.value;
+								void updateProfile(userId, (v) => ({ ...v, goal: n }));
 								close();
 							}}
 						>
@@ -452,9 +502,43 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 							{dayLabel(dayKey(new Date(sessions.find((s) => s.split_id === next.id)!.started_at)))}
 						</p>
 					)}
+					<div className="switcher">
+						{[0, 20, 30, 45].map((n) => (
+							<button key={n} aria-pressed={budget === n} onClick={() => setBudget(n)}>
+								{n ? n + ' min' : 'Full'}
+							</button>
+						))}
+					</div>
+					<p className="fine">
+						~{Math.ceil(items.reduce((n, e) => n + cost(e), 0) / 60)} min excluding warm-ups. Short
+						sessions keep pinned lifts. Your split stays intact.
+					</p>
 					{items.map((e) => (
 						<div key={e.id} className="line py-3 border-t border-zinc-800 text-sm">
-							<b>{e.name}</b>
+							<div>
+								<b>{e.name}</b>
+								{(() => {
+									const prior = sets
+										.filter((s) => comparable(p, s, e.name))
+										.sort((a, b) => b.completed_at.localeCompare(a.completed_at));
+									const goal = nextGoal(
+										{ targetRepRange: e.target_rep_range, targetSets: e.target_sets },
+										prior,
+										gear(p, e.name).step || 2.5
+									);
+									return prior.length ? (
+										<p className="fine">
+											Last ·{' '}
+											{prior
+												.filter((s) => s.session_id === prior[0].session_id)
+												.reverse()
+												.map((s) => s.weight_kg + '×' + s.reps)
+												.join(' / ')}
+											{goal && ' · Try ' + goal.w + '×' + goal.r}
+										</p>
+									) : null;
+								})()}
+							</div>
 							<span className="shrink-0 text-zinc-400">
 								{e.target_sets} × {e.target_rep_range}
 							</span>

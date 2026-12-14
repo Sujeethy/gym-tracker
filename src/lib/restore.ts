@@ -1,3 +1,4 @@
+import { profileSchema, profileKey } from './athlete';
 import { z } from 'zod';
 import { db, LOCAL_USER_ID } from './db';
 import { scheduleKey } from './planner';
@@ -13,6 +14,7 @@ const reason = z.enum(['injury', 'busy', 'time']).nullable();
 const common = { ...row, name: str, sort_order: z.number().int(), is_active: flag };
 const snapshot = z.object({
 	version: z.literal(1),
+	athlete: profileSchema.optional(),
 	exportedAt: date,
 	splits: z.array(z.object({ ...common, updated_at: date })),
 	exercises: z.array(
@@ -76,6 +78,8 @@ const snapshot = z.object({
 		.object({
 			id: z.literal('current'),
 			sessionId: id,
+			pairs: z.record(id).optional(),
+			shortened: flag.optional(),
 			userId: z.literal(LOCAL_USER_ID),
 			splitId: id.nullable(),
 			splitName: str,
@@ -117,6 +121,8 @@ const snapshot = z.object({
 						z.object({
 							id,
 							setNumber: int,
+							kind: str.optional(),
+							side: str.optional(),
 							weightKg: num,
 							reps: int,
 							rir: num.nullable(),
@@ -139,6 +145,17 @@ export function readSnapshot(text: string) {
 	const data = snapshot.parse(JSON.parse(text));
 	const sessions = new Set(data.sessions.map((s) => s.id));
 	const splits = new Set(data.splits.map((s) => s.id));
+	for (const rows of [data.splits, data.exercises, data.checkIns, data.sessions, data.sets]) {
+		if (new Set(rows.map((r) => r.id)).size !== rows.length) throw Error('Duplicate IDs');
+	}
+	if (data.activeSession) {
+		const ids = new Set(data.sets.map((s) => s.id));
+		if (
+			sessions.has(data.activeSession.sessionId) ||
+			data.activeSession.exercises.some((e) => e.sets.some((s) => ids.has(s.id)))
+		)
+			throw Error('Already completed draft');
+	}
 	if (
 		data.sets.some((s) => !sessions.has(s.session_id)) ||
 		data.exercises.some((e) => !splits.has(e.split_id))
@@ -166,6 +183,7 @@ export async function restoreSnapshot(data: Snapshot) {
 		await checkIns.bulkAdd(data.checkIns);
 		if (data.activeSession) await activeSession.add(data.activeSession);
 		for (const [key, value] of [
+			[profileKey(LOCAL_USER_ID), data.athlete],
 			[scheduleKey(LOCAL_USER_ID), data.schedule],
 			['goals:' + LOCAL_USER_ID, data.goals],
 		] as const) {

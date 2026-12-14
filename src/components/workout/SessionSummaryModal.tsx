@@ -18,6 +18,7 @@ export function SessionSummaryModal({
 	onConfirmFinish,
 }: SessionSummaryModalProps) {
 	const [sessionNote, setSessionNote] = useState('');
+	const [error, setError] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [endedAtIso] = useState(() => new Date().toISOString());
 
@@ -25,7 +26,11 @@ export function SessionSummaryModal({
 
 	async function handleFinish() {
 		setSaving(true);
-		await onConfirmFinish(sessionNote.trim());
+		try {
+			await onConfirmFinish(sessionNote.trim());
+		} catch {
+			setError(true);
+		}
 		setSaving(false);
 	}
 
@@ -138,6 +143,11 @@ export function SessionSummaryModal({
 						{saving ? 'Saving…' : session.userId === LOCAL_USER_ID ? 'Save workout' : 'Save & Sync'}
 					</button>
 				</div>
+				{error && (
+					<p role="alert">
+						Could not save. Your draft was retained. Check available space and try again.
+					</p>
+				)}
 				{summary.completedSetsCount === 0 && (
 					<p className="text-xs text-amber-400 text-center">
 						Complete at least 1 set before saving this workout.

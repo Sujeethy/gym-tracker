@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
-    "test:mobile": "node tests/mobile.mjs",
+    "test:mobile": "node tests/mobile.mjs && node tests/athlete.mjs",
     "graph": "graphify update src"
   },
   "dependencies": {

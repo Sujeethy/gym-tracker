@@ -35,11 +35,12 @@ try {
 	await click('Swap');
 	await page.getByPlaceholder('Type any exercise...').fill('Alternate press');
 	await click('Swap Today Only');
-	await expect(page.getByRole('heading', {name:'Alternate press'})).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Alternate press' })).toBeVisible();
 	await page.reload();
 	await expect(page.getByText('25 kg lifted')).toBeVisible();
 	await click('Finish');
 	await click('Save workout');
+	await click('Continue');
 	await expect(page.getByText('1 / 5')).toBeVisible();
 	await expect(page.locator('.hero h2')).toContainText('Chest');
 	await expect(page.getByText('120 / 135 g')).toBeVisible();

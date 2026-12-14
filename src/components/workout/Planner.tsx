@@ -173,11 +173,11 @@ export function Planner({
 												</b>
 											</div>
 										))}
-									{s.session_note && <p>{s.session_note}</p>}
+									{s.session_note && <p className="private">{s.session_note}</p>}
 								</details>
 							);
 						})}
-						{check && <p>{check.kg} kg body weight</p>}
+						{check && <p className="private">{check.kg} kg body weight</p>}
 						{day < today && !logs.length && <p>No workout logged</p>}
 						{day >= today && (
 							<>

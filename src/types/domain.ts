@@ -55,6 +55,8 @@ export interface WorkoutSet {
 
 export interface ActiveSetDraft {
 	id: string;
+	kind?:string;
+	side?:string;
 	setNumber: number;
 	weightKg: number;
 	reps: number;
@@ -104,6 +106,8 @@ export interface RestTimerState {
 export interface ActiveWorkoutSession {
 	id: 'current';
 	sessionId: string;
+	pairs?:Record<string,string>;
+	shortened?:boolean;
 	userId: string;
 	splitId: string | null;
 	splitName: string;
@@ -158,4 +162,4 @@ export interface RecentWorkoutSummaryRow {
 	note: string | null;
 }
 
-export type AppTab = 'workout' | 'splits' | 'progress' | 'history';
+export type AppTab = 'athlete' | 'workout' | 'splits' | 'progress' | 'history';

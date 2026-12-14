@@ -11,7 +11,7 @@ export default defineConfig({
 	build: {
 		rollupOptions: {
 			output: {
-				manualChunks: { cloud: ['@supabase/supabase-js'], storage: ['dexie'], react: ['react','react-dom'] },
+				manualChunks: { cloud: ['@supabase/supabase-js'], storage: ['dexie'], validation: ['zod'], react: ['react', 'react-dom'] },
 			},
 		},
 	},

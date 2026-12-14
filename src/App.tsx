@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
+import { useProfile } from './hooks/useAthlete';
 import { Loader2 } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { AuthGate } from './components/layout/AuthGate';
@@ -11,12 +12,16 @@ import { useSyncStatus } from './hooks/useSyncStatus';
 import { useWakeLock } from './hooks/useWakeLock';
 import type { AppTab } from './types/domain';
 
+const Athlete = lazy(async () => ({ default: (await import('./components/athlete/Athlete')).Athlete }));
+
 export function App() {
 	const auth = useAuth();
-	const { status: syncStatus, syncNow, dismissBanner } = useSyncStatus(
-		auth.userId,
-		auth.isLocalOnly
-	);
+	const profile = useProfile(auth.userId ?? '');
+	const {
+		status: syncStatus,
+		syncNow,
+		dismissBanner,
+	} = useSyncStatus(auth.userId, auth.isLocalOnly);
 
 	const [activeTab, setActiveTab] = useState<AppTab>('workout');
 	const [hasActiveWorkout, setHasActiveWorkout] = useState(false);
@@ -38,6 +43,9 @@ export function App() {
 
 	return (
 		<AppShell
+			theme={profile.theme}
+			privacy={profile.privacy}
+			simple={profile.simple}
 			activeTab={activeTab}
 			onSelectTab={setActiveTab}
 			syncStatus={syncStatus}
@@ -52,10 +60,16 @@ export function App() {
 				toggle: wakeLock.toggle,
 			}}
 		>
+			{activeTab === 'athlete' && (
+				<Suspense fallback={<p role="status">Loading athlete profile…</p>}>
+					<Athlete key={auth.userId} uid={auth.userId} />
+				</Suspense>
+			)}
 			{activeTab === 'workout' && (
 				<WorkoutScreen
 					key={auth.userId}
-					onReview={() => setActiveTab("history")}
+					onAthlete={() => setActiveTab('athlete')}
+					onReview={() => setActiveTab('history')}
 					userId={auth.userId}
 					onGoToSplits={() => setActiveTab('splits')}
 					onTriggerSync={() => void syncNow({ pull: false })}
@@ -65,10 +79,7 @@ export function App() {
 			)}
 
 			{activeTab === 'splits' && (
-				<SplitsScreen
-					userId={auth.userId}
-					onTriggerSync={() => void syncNow({ pull: false })}
-				/>
+				<SplitsScreen userId={auth.userId} onTriggerSync={() => void syncNow({ pull: false })} />
 			)}
 
 			{activeTab === 'progress' && <ProgressScreen userId={auth.userId} />}
