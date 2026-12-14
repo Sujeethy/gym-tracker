@@ -11,6 +11,8 @@ import {
 	Sparkles,
 	Wand2,
 } from 'lucide-react';
+import {Restore} from './Restore';
+import {scheduleKey} from '../../lib/planner';
 import { db } from '../../lib/db';
 import {
 	buildCompactDigest,
@@ -85,6 +87,8 @@ export function HistoryAiScreen({
 				db.checkIns.where('user_id').equals(userId).toArray()
 			]));
 		const payload = {version: 1, exportedAt: new Date().toISOString(), splits, exercises, sessions, sets,
+			schedule: JSON.parse((await db.appMeta.get(scheduleKey(userId)))?.value??'{}'),
+			goals: JSON.parse((await db.appMeta.get('goals:'+userId))?.value??'{}'),
 			checkIns: checks, activeSession: draft?.userId === userId ? draft : null};
 		const link = document.createElement('a');
 		link.href = URL.createObjectURL(new Blob([JSON.stringify(payload)], {type: 'application/json'}));
@@ -167,6 +171,7 @@ export function HistoryAiScreen({
 			)}
 
 			<button className="secondary" onClick={backup}>Download device backup (.json)</button>
+			{auth.isLocalOnly && <Restore/>}
 			<section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2">

@@ -1,3 +1,4 @@
+import {WeeklyReport} from './WeeklyReport';
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -76,6 +77,7 @@ export function ProgressScreen({ userId }: ProgressScreenProps) {
 				</p>
 			</div>
 
+			<WeeklyReport sessions={sessions} sets={sets}/>
 			{/* Overall Stats Strip */}
 			<div className="grid grid-cols-4 gap-2 tabular-nums">
 				<StatBox label="Days" value={String(stats.totalSessions)} />

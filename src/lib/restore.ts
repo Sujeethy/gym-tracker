@@ -1,0 +1,176 @@
+import { z } from 'zod';
+import { db, LOCAL_USER_ID } from './db';
+import { scheduleKey } from './planner';
+
+const id = z.string().uuid(),
+	str = z.string(),
+	flag = z.boolean(),
+	num = z.number().finite().nonnegative(),
+	int = num.int();
+const date = str.datetime({ offset: true });
+const row = { id, user_id: z.literal(LOCAL_USER_ID) };
+const reason = z.enum(['injury', 'busy', 'time']).nullable();
+const common = { ...row, name: str, sort_order: z.number().int(), is_active: flag };
+const snapshot = z.object({
+	version: z.literal(1),
+	exportedAt: date,
+	splits: z.array(z.object({ ...common, updated_at: date })),
+	exercises: z.array(
+		z.object({
+			...common,
+			split_id: id,
+			target_sets: int.min(1).max(100),
+			target_rep_range: str,
+			target_rest_sec: int,
+			backups: str.array(),
+			notes: str,
+		})
+	),
+	sessions: z.array(
+		z.object({
+			...row,
+			split_id: id.nullable(),
+			split_name: str,
+			started_at: date,
+			ended_at: date,
+			total_duration_sec: int,
+			total_rest_drift_sec: z.number().finite(),
+			session_note: str,
+			synced_at: date.nullable(),
+		})
+	),
+	sets: z.array(
+		z.object({
+			...row,
+			session_id: id,
+			exercise_name: str,
+			set_number: int.positive(),
+			weight_kg: num,
+			reps: int,
+			rir: num.nullable(),
+			target_rest_sec: int,
+			actual_rest_sec: int.nullable(),
+			note: str.nullable(),
+			swapped_for: str.nullable(),
+			swap_reason: reason,
+			completed_at: date,
+		})
+	),
+	checkIns: z.array(
+		z
+			.object({
+				...row,
+				id: str,
+				day: str.date(),
+				kg: num.positive(),
+				waist_cm: num.nullable(),
+				protein_g: num.nullable(),
+				calories: int.nullable(),
+				sleep_hours: num.nullable(),
+			})
+			.refine((r) => r.id === LOCAL_USER_ID + ':' + r.day)
+	),
+	schedule: z.record(z.union([id, z.literal('rest')])).optional(),
+	goals: z.record(num).optional(),
+	activeSession: z
+		.object({
+			id: z.literal('current'),
+			sessionId: id,
+			userId: z.literal(LOCAL_USER_ID),
+			splitId: id.nullable(),
+			splitName: str,
+			startedAt: date,
+			restTimer: z.object({
+				startedAt: num.nullable(),
+				targetSec: num,
+				exerciseName: str,
+				alerted: flag,
+				muted: flag,
+				isWarmup: flag.optional(),
+			}),
+			exercises: z.array(
+				z.object({
+					id,
+					splitExerciseId: id.nullable(),
+					exerciseName: str,
+					plannedExerciseName: str,
+					targetSets: int,
+					targetRepRange: str,
+					targetRestSec: int,
+					backups: str.array(),
+					notes: str,
+					swappedFor: str.nullable(),
+					swapReason: reason,
+					warmups: z
+						.array(
+							z.object({
+								id,
+								label: str,
+								prescription: str,
+								targetRestSec: num,
+								completed: flag,
+								completedAt: date.nullable(),
+							})
+						)
+						.optional(),
+					sets: z.array(
+						z.object({
+							id,
+							setNumber: int,
+							weightKg: num,
+							reps: int,
+							rir: num.nullable(),
+							lastWeightKg: num.nullable(),
+							lastReps: int.nullable(),
+							completed: flag,
+							completedAt: date.nullable(),
+							actualRestSec: num.nullable(),
+							note: str,
+						})
+					),
+				})
+			),
+		})
+		.nullable(),
+});
+export type Snapshot = z.infer<typeof snapshot>;
+
+export function readSnapshot(text: string) {
+	const data = snapshot.parse(JSON.parse(text));
+	const sessions = new Set(data.sessions.map((s) => s.id));
+	const splits = new Set(data.splits.map((s) => s.id));
+	if (
+		data.sets.some((s) => !sessions.has(s.session_id)) ||
+		data.exercises.some((e) => !splits.has(e.split_id))
+	)
+		throw Error('Missing parent record');
+	return data;
+}
+
+export async function restoreSnapshot(data: Snapshot) {
+	const { splits, splitExercises, workoutSessions, workoutSets, checkIns, activeSession, appMeta } =
+		db;
+	const stores = [splits, splitExercises, workoutSessions, workoutSets, checkIns];
+	await db.transaction('rw', [...stores, activeSession, appMeta, db.syncQueue], async () => {
+		for (const store of stores)
+			if (await store.where('user_id').equals(LOCAL_USER_ID).count()) throw Error('Existing data');
+		if (
+			(await activeSession.count()) ||
+			(await db.syncQueue.filter((item) => item.payload.user_id === LOCAL_USER_ID).count())
+		)
+			throw Error('Pending workout');
+		await splits.bulkAdd(data.splits);
+		await splitExercises.bulkAdd(data.exercises);
+		await workoutSessions.bulkAdd(data.sessions);
+		await workoutSets.bulkAdd(data.sets);
+		await checkIns.bulkAdd(data.checkIns);
+		if (data.activeSession) await activeSession.add(data.activeSession);
+		for (const [key, value] of [
+			[scheduleKey(LOCAL_USER_ID), data.schedule],
+			['goals:' + LOCAL_USER_ID, data.goals],
+		] as const) {
+			if (value && !(await appMeta.get(key)))
+				await appMeta.add({ key, value: JSON.stringify(value) });
+		}
+	});
+}

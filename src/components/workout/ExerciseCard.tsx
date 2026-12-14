@@ -1,15 +1,12 @@
 import { useState } from 'react';
-import {
-	ArrowLeftRight,
-	Check,
-	Clock,
-	MessageSquare,
-	Minus,
-	Plus,
-} from 'lucide-react';
-import type { ActiveExerciseDraft, ActiveSetDraft } from '../../types/domain';
+import { ArrowLeftRight, Check, Clock, MessageSquare, Minus, Plus } from 'lucide-react';
+import { personalBest, progression } from '../../lib/planner';
+import type { ActiveExerciseDraft, ActiveSetDraft, WorkoutSet } from '../../types/domain';
 
 interface ExerciseCardProps {
+	history: WorkoutSet[];
+	step: number;
+	onRepeat: () => void;
 	exercise: ActiveExerciseDraft;
 	onOpenSwap: () => void;
 	onUpdateSet: (setId: string, patch: Partial<ActiveSetDraft>) => void;
@@ -20,6 +17,9 @@ interface ExerciseCardProps {
 }
 
 export function ExerciseCard({
+	history,
+	step,
+	onRepeat,
 	exercise,
 	onOpenSwap,
 	onUpdateSet,
@@ -30,6 +30,9 @@ export function ExerciseCard({
 }: ExerciseCardProps) {
 	const [expandedNoteSetId, setExpandedNoteSetId] = useState<string | null>(null);
 	const completedCount = exercise.sets.filter((s) => s.completed).length;
+	const record = personalBest(exercise, history);
+	const hint = progression(exercise, history);
+	const last = history.filter((s) => s.session_id === history[0]?.session_id);
 	const warmups = exercise.warmups ?? [];
 
 	return (
@@ -37,9 +40,7 @@ export function ExerciseCard({
 			{/* Card Header */}
 			<div className="flex items-start justify-between gap-2">
 				<div className="min-w-0">
-					<h3 className="font-bold text-base leading-snug text-zinc-50">
-						{exercise.exerciseName}
-					</h3>
+					<h3 className="font-bold text-base leading-snug text-zinc-50">{exercise.exerciseName}</h3>
 					<div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-zinc-400 tabular-nums">
 						<span>
 							Target: {exercise.targetSets} × {exercise.targetRepRange}
@@ -58,9 +59,7 @@ export function ExerciseCard({
 							{exercise.swapReason ? ` • ${exercise.swapReason}` : ''}
 						</p>
 					)}
-					{exercise.notes && (
-						<p className="mt-1 text-xs text-zinc-500">{exercise.notes}</p>
-					)}
+					{exercise.notes && <p className="mt-1 text-xs text-zinc-500">{exercise.notes}</p>}
 				</div>
 
 				<button
@@ -73,6 +72,33 @@ export function ExerciseCard({
 				</button>
 			</div>
 
+			{record && (
+				<div className="record" role="status">
+					★ {record}
+				</div>
+			)}
+			{last.length > 0 && (
+				<details className="last-lift">
+					<summary>{hint ?? 'Last session'} · View sets</summary>
+					{last
+						.slice()
+						.reverse()
+						.map((s) => (
+							<div key={s.id} className="line">
+								<span>Set {s.set_number}</span>
+								<b>
+									{s.weight_kg} kg × {s.reps}
+								</b>
+								<span>{s.rir === null ? '—' : s.rir + ' RIR'}</span>
+							</div>
+						))}
+				</details>
+			)}
+			{completedCount > 0 && completedCount < exercise.sets.length && (
+				<button className="link" onClick={onRepeat}>
+					Copy last completed set to next
+				</button>
+			)}
 			{/* Warm-Up / Feeler Sets */}
 			{warmups.length > 0 && (
 				<div className="space-y-1.5">
@@ -90,9 +116,7 @@ export function ExerciseCard({
 									{w.label}
 								</span>
 								<div className="min-w-0">
-									<p className="text-xs font-medium text-zinc-200 truncate">
-										{w.prescription}
-									</p>
+									<p className="text-xs font-medium text-zinc-200 truncate">{w.prescription}</p>
 									<p className="text-[11px] text-zinc-500 tabular-nums">
 										Rest {w.targetRestSec}s timer
 									</p>
@@ -142,17 +166,13 @@ export function ExerciseCard({
 										<span className="text-zinc-600">No prior log</span>
 									)}
 									{s.actualRestSec !== null && (
-										<span className="text-zinc-400 tabular-nums">
-											• Rest {s.actualRestSec}s
-										</span>
+										<span className="text-zinc-400 tabular-nums">• Rest {s.actualRestSec}s</span>
 									)}
 								</div>
 
 								<button
 									type="button"
-									onClick={() =>
-										setExpandedNoteSetId(expandedNoteSetId === s.id ? null : s.id)
-									}
+									onClick={() => setExpandedNoteSetId(expandedNoteSetId === s.id ? null : s.id)}
 									className="p-1 text-zinc-500 hover:text-zinc-200"
 									aria-label="Toggle set note"
 								>
@@ -171,7 +191,7 @@ export function ExerciseCard({
 											type="button"
 											onClick={() =>
 												onUpdateSet(s.id, {
-													weightKg: Math.max(0, Math.round((s.weightKg - 2.5) * 10) / 10),
+													weightKg: Math.max(0, Math.round((s.weightKg - step) * 100) / 100),
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
@@ -182,7 +202,9 @@ export function ExerciseCard({
 										<input
 											type="number"
 											inputMode="decimal"
-											step="0.5"
+											step="0.01"
+											aria-label="Weight in kg"
+											onFocus={(e) => e.currentTarget.select()}
 											value={s.weightKg}
 											onChange={(e) =>
 												onUpdateSet(s.id, {
@@ -195,7 +217,7 @@ export function ExerciseCard({
 											type="button"
 											onClick={() =>
 												onUpdateSet(s.id, {
-													weightKg: Math.round((s.weightKg + 2.5) * 10) / 10,
+													weightKg: Math.round((s.weightKg + step) * 100) / 100,
 												})
 											}
 											className="w-9 h-full flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700"
@@ -227,6 +249,8 @@ export function ExerciseCard({
 										<input
 											type="number"
 											inputMode="numeric"
+											aria-label="Reps"
+											onFocus={(e) => e.currentTarget.select()}
 											value={s.reps}
 											onChange={(e) =>
 												onUpdateSet(s.id, {
@@ -273,6 +297,8 @@ export function ExerciseCard({
 										type="number"
 										inputMode="decimal"
 										step="0.5"
+										aria-label="Reps in reserve"
+										onFocus={(e) => e.currentTarget.select()}
 										min={0}
 										max={10}
 										placeholder="RIR"

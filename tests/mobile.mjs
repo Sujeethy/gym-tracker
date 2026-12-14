@@ -7,22 +7,50 @@ try {
 	page.setDefaultTimeout(6500);
 	page.on('pageerror', console.error);
 	const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+	await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
 	await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
+	await expect(page.locator('.hero h2')).toContainText('Chest');
+	await click('Targets');
+	await page.getByLabel('Protein (g)').fill('135');
+	await click('Save targets');
 	await click('Log check-in');
+	await page.getByLabel('Protein (g)').fill('120');
 	await page.getByLabel('Body weight (kg)').fill('72.35');
 	await click('Save check-in');
 	await expect(page.getByText('72.35 kg', { exact: true })).toBeVisible();
 	await click('Preview workout');
 	await click('Add program & start');
+	await click('Focus mode');
+	await click('Next');
+	await click('Previous');
+	await page.getByLabel('Weight increment').selectOption('1.25');
+	await click('Increase weight');
+	await expect(page.locator('input[type=number]').first()).toHaveValue('1.25');
 	await click('Increase weight');
 	await expect(page.locator('input[type=number]').first()).toHaveValue('2.5');
 	await click('Complete set');
 	await expect(page.getByText('25 kg lifted')).toBeVisible();
+	await click('Copy last completed set to next');
+	await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('2.5');
+	await click('Swap');
+	await page.getByPlaceholder('Type any exercise...').fill('Alternate press');
+	await click('Swap Today Only');
+	await expect(page.getByRole('heading', {name:'Alternate press'})).toBeVisible();
 	await page.reload();
 	await expect(page.getByText('25 kg lifted')).toBeVisible();
 	await click('Finish');
-	await click('Save & Sync');
+	await click('Save workout');
 	await expect(page.getByText('1 / 5')).toBeVisible();
+	await expect(page.locator('.hero h2')).toContainText('Chest');
+	await expect(page.getByText('120 / 135 g')).toBeVisible();
+	await click('View 2026-12-14');
+	await click('Edit weekly schedule');
+	await page.getByLabel('Wednesday').selectOption('rest');
+	await click('Save schedule');
+	await click('2026-12-15');
+	await page.getByLabel('Change this date only').selectOption('rest');
+	await expect(page.getByText('Plan · Rest day')).toBeVisible();
+	await click('Close');
 	await click('History & AI');
 	const download = page.waitForEvent('download');
 	await click('Download device backup (.json)');
@@ -30,9 +58,38 @@ try {
 	const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
 	expect(backup.sets).toHaveLength(1);
 	expect(backup.sets[0].weight_kg).toBe(2.5);
+	expect(backup.sets[0].exercise_name).toBe('Incline Smith Machine Press');
 	expect(backup.checkIns[0].kg).toBe(72.35);
+	const restore = async (p) => {
+		await p
+			.locator('input[type=file]')
+			.first()
+			.setInputFiles({
+				name: 'backup.json',
+				mimeType: 'application/json',
+				buffer: Buffer.from(JSON.stringify(backup)),
+			});
+		await p.getByRole('button', { name: 'Restore records' }).click();
+	};
+	await restore(page);
+	await expect(page.getByText(/Restore stopped/)).toBeVisible();
+	const fresh = await browser.newPage({ viewport: { width: 360, height: 780 } });
+	await fresh.clock.setFixedTime(new Date(2026, 11, 14, 12));
+	await fresh.goto(page.url());
+	await fresh.getByRole('button', { name: 'History & AI' }).click();
+	await restore(fresh);
+	await expect(fresh.getByText(/Backup restored/)).toBeVisible();
+	await fresh.getByRole('button', { name: 'Training', exact: true }).click();
+	await expect(fresh.getByText('1 / 5')).toBeVisible();
+	await expect(fresh.getByText('120 / 135 g')).toBeVisible();
+	await fresh.clock.setFixedTime(new Date(2026, 11, 15, 12));
+	await fresh.reload();
+	await expect(fresh.locator('.hero h2')).toHaveText('Rest day');
+	await fresh.close();
 	await click('Progress');
 	await expect(page.getByText('Weights Progress')).toBeVisible();
+	await click('Reps');
+	await expect(page.getByText('10 reps', { exact: true })).toBeVisible();
 	await click('Splits');
 	await click('Training');
 	await expect(page.getByText('1 / 5')).toBeVisible();

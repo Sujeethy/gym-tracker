@@ -16,6 +16,9 @@ import {
 	Target,
 	Timer,
 } from 'lucide-react';
+import { Planner, useToday } from './Planner';
+import { Fuel } from './Fuel';
+import { planned, upcoming, scheduleKey, type Schedule } from '../../lib/planner';
 import { db } from '../../lib/db';
 import { buildMyProgramSeed } from '../../lib/myProgramSeed';
 import { dayKey, weightTrend } from '../../lib/training';
@@ -100,7 +103,7 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 	const plan = seed?.splits ?? splits;
 	const list = (s: Split) => (seed?.exercises ?? exercises).filter((e) => e.split_id === s.id);
 	const [selected, select] = useState<string>();
-	const [modal, show] = useState<'check' | 'plan' | 'goal' | null>(null);
+	const [modal, show] = useState<'calendar' | 'check' | 'plan' | 'goal' | null>(null);
 	const [offset, week] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
@@ -112,15 +115,38 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 			return 5;
 		}
 	});
-	const today = new Date();
+	const today = useToday();
+	const [calendarDay, setCalendarDay] = useState(dayKey(today));
+	const key = scheduleKey(userId);
+	const schedule = useLiveQuery(
+		async () => JSON.parse((await db.appMeta.get(key))?.value ?? '{}') as Schedule,
+		[key],
+		{}
+	);
+	const openCalendar = (date: string) => {
+		setCalendarDay(date);
+		show('calendar');
+	};
 	const monday = offset * 7 - ((today.getDay() + 6) % 7);
 	const days = Array.from({ length: 7 }, (_, i) => dayKey(today, monday + i));
 	const workouts = sessions.filter((s) => days.includes(dayKey(new Date(s.started_at))));
 	const ids = new Set(workouts.map((s) => s.id));
 	const work = sets.filter((s) => ids.has(s.session_id));
 	const volume = work.reduce((n, s) => n + s.weight_kg * s.reps, 0);
-	const last = plan.findIndex((s) => s.id === sessions[0]?.split_id);
-	const next = plan.find((s) => s.id === selected) ?? plan[(last + 1) % plan.length];
+	const scheduled = planned(plan, schedule, today);
+	const following = scheduled ? null : upcoming(plan, schedule, today);
+	const next = plan.find((s) => s.id === selected) ?? scheduled ?? following?.split ?? plan[0];
+	const completed =
+		scheduled &&
+		sessions.some(
+			(s) => s.split_id === scheduled.id && dayKey(new Date(s.started_at)) === dayKey(today)
+		);
+	const previousIds = new Set(
+		sessions.filter((s) => days.includes(dayKey(new Date(s.started_at), 7))).map((s) => s.id)
+	);
+	const priorVolume = sets
+		.filter((s) => previousIds.has(s.session_id))
+		.reduce((n, s) => n + s.weight_kg * s.reps, 0);
 	const items = list(next);
 	const trend = weightTrend(rows, today);
 	const latest = rows.at(-1);
@@ -138,7 +164,10 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 			setBusy(false);
 		}
 	};
-	const close = () => show(null);
+	const close = () => {
+		select(undefined);
+		show(null);
+	};
 	return (
 		<div className="dashboard">
 			<div className="line heading">
@@ -157,21 +186,48 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 			<div className="board">
 				<section className="hero">
 					<div className="eyebrow">
-						<span /> {selected ? 'Selected workout' : 'Up next'} <i /> {label(next)}
+						<span /> {scheduled ? (completed ? 'Completed today' : "Today's workout") : 'Recovery'}{' '}
+						<i /> {scheduled ? label(scheduled) : 'Rest day'}
 					</div>
-					<h2>{title(next)}</h2>
-					<p>
-						<Dumbbell size={17} />
-						{items.length} exercises <Layers3 size={17} />
-						{count(next)} sets
-					</p>
+					<h2>{scheduled ? title(scheduled) : 'Rest day'}</h2>
+					{scheduled ? (
+						<p>
+							<Dumbbell size={17} />
+							{items.length} exercises <Layers3 size={17} />
+							{count(scheduled)} sets
+						</p>
+					) : (
+						<p>
+							{following
+								? 'Next · ' + dayLabel(following.day) + ' · ' + title(following.split)
+								: 'Choose a workout from your program'}
+						</p>
+					)}
 					<button
 						className="cta"
 						disabled={busy}
-						onClick={() => (!items.length ? edit() : preview ? show('plan') : void begin())}
+						onClick={() =>
+							!scheduled
+								? openCalendar(dayKey(today))
+								: !items.length
+									? edit()
+									: completed
+										? openCalendar(dayKey(today))
+										: preview
+											? show('plan')
+											: void begin()
+						}
 					>
 						<Play size={16} fill="currentColor" />
-						{!items.length ? 'Add exercises' : preview ? 'Preview workout' : 'Start workout'}
+						{!scheduled
+							? 'View calendar'
+							: !items.length
+								? 'Add exercises'
+								: preview
+									? 'Preview workout'
+									: completed
+										? 'View today’s log'
+										: 'Start workout'}
 					</button>
 					{error && !modal && <p role="alert">{error}</p>}
 				</section>
@@ -179,6 +235,12 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 					<div className="line">
 						<h2>{offset ? dayLabel(days[0]) + ' – ' + dayLabel(days[6]) : 'This week'}</h2>
 						<div className="flex">
+							<button
+								aria-label="Training calendar"
+								onClick={() => openCalendar(offset ? days[0] : dayKey(today))}
+							>
+								<CalendarDays />
+							</button>
 							<button aria-label="Previous week" onClick={() => week(offset - 1)}>
 								<ChevronLeft />
 							</button>
@@ -198,10 +260,25 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 						{days.map((day, i) => {
 							const done = workouts.some((s) => dayKey(new Date(s.started_at)) === day);
 							return (
-								<div key={day} className={done ? 'done' : day === dayKey(today) ? 'today' : ''}>
+								<button
+									aria-label={'View ' + day}
+									onClick={() => openCalendar(day)}
+									key={day}
+									className={done ? 'done' : day === dayKey(today) ? 'today' : ''}
+								>
 									{'MTWTFSS'[i]}
 									<span title={day}>{done ? <Check size={17} /> : Number(day.slice(-2))}</span>
-								</div>
+									<small>
+										{done
+											? 'Done'
+											: day < dayKey(today)
+												? '–'
+												: (planned(plan, schedule, new Date(day + 'T12:00'))
+														?.name.match(/^day\s*(\d+)/i)?.[1]
+														?.replace(/^/, 'D') ??
+													(planned(plan, schedule, new Date(day + 'T12:00')) ? 'Lift' : 'Rest'))}
+									</small>
+								</button>
 							);
 						})}
 					</div>
@@ -223,6 +300,12 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 							Time
 						</div>
 					</div>
+					{priorVolume > 0 && (
+						<div className="fine">
+							{Math.round(volume - priorVolume).toLocaleString('en-US', { signDisplay: 'always' })}{' '}
+							kg vs previous full week
+						</div>
+					)}
 				</section>
 				<section className="program">
 					<div className="line">
@@ -235,7 +318,7 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 					<div className="panel">
 						{plan.map((s, i) => (
 							<button
-								className={'routine ' + (s.id === next.id ? 'chosen' : '')}
+								className={'routine ' + (s.id === scheduled?.id ? 'chosen' : '')}
 								key={s.id}
 								onClick={() => {
 									select(s.id);
@@ -307,8 +390,13 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 							</>
 						)}
 					</section>
+					<Fuel userId={userId} rows={rows} check={() => show('check')} />
 					<section className="panel tools">
 						<h2>Quick tools</h2>
+						<button className="tool" onClick={() => openCalendar(dayKey(today))}>
+							<CalendarDays size={17} />
+							Training calendar
+						</button>
 						<PlateTool />
 						<button className="tool" onClick={review}>
 							<Sparkles size={17} />
@@ -317,6 +405,25 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 					</section>
 				</aside>
 			</div>
+			{modal === 'calendar' && (
+				<Planner
+					initial={calendarDay}
+					plan={plan}
+					schedule={schedule}
+					preview={preview}
+					sessions={sessions}
+					sets={sets}
+					rows={rows}
+					close={close}
+					choose={(id) => {
+						select(id);
+						show('plan');
+					}}
+					save={async (data) => {
+						await db.appMeta.put({ key, value: JSON.stringify(data) });
+					}}
+				/>
+			)}
 			{modal === 'check' && <CheckForm rows={rows} userId={userId} close={close} sync={sync} />}
 			{modal === 'goal' && (
 				<Sheet title="Weekly workout goal" close={close}>
@@ -339,6 +446,12 @@ export function Dashboard({ userId, splits, exercises, start, edit, sync, review
 			)}
 			{modal === 'plan' && (
 				<Sheet title={title(next)} close={close}>
+					{sessions.find((s) => s.split_id === next.id) && (
+						<p className="fine mb-3">
+							Last session ·{' '}
+							{dayLabel(dayKey(new Date(sessions.find((s) => s.split_id === next.id)!.started_at)))}
+						</p>
+					)}
 					{items.map((e) => (
 						<div key={e.id} className="line py-3 border-t border-zinc-800 text-sm">
 							<b>{e.name}</b>

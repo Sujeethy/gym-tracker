@@ -1,15 +1,18 @@
+import { LOCAL_USER_ID } from '../../lib/db';
 import { useState } from 'react';
 import { CheckCircle2, Clock, Dumbbell, Flame, X } from 'lucide-react';
 import { computeSessionSummary, formatHumanDuration } from '../../lib/restMath';
 import type { ActiveWorkoutSession } from '../../types/domain';
 
 interface SessionSummaryModalProps {
+	records: string[];
 	session: ActiveWorkoutSession;
 	onClose: () => void;
 	onConfirmFinish: (sessionNote: string) => Promise<void>;
 }
 
 export function SessionSummaryModal({
+	records,
 	session,
 	onClose,
 	onConfirmFinish,
@@ -18,11 +21,7 @@ export function SessionSummaryModal({
 	const [saving, setSaving] = useState(false);
 	const [endedAtIso] = useState(() => new Date().toISOString());
 
-	const summary = computeSessionSummary(
-		session.startedAt,
-		endedAtIso,
-		session.exercises
-	);
+	const summary = computeSessionSummary(session.startedAt, endedAtIso, session.exercises);
 
 	async function handleFinish() {
 		setSaving(true);
@@ -32,7 +31,7 @@ export function SessionSummaryModal({
 
 	return (
 		<div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-			<div className="w-full max-w-lg bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 pb-safe">
+			<div className="w-full max-w-lg max-h-[94dvh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 pb-safe">
 				<div className="flex items-start justify-between">
 					<div>
 						<span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -50,6 +49,13 @@ export function SessionSummaryModal({
 					</button>
 				</div>
 
+				{records.length > 0 && (
+					<div className="record">
+						{records.map((r, i) => (
+							<p key={i}>★ {r}</p>
+						))}
+					</div>
+				)}
 				<div className="grid grid-cols-2 gap-3 tabular-nums">
 					<div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5">
 						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
@@ -89,9 +95,7 @@ export function SessionSummaryModal({
 						<div className="flex items-center gap-1.5 text-xs text-zinc-400">
 							<Flame
 								className={`w-3.5 h-3.5 ${
-									summary.totalRestDriftSec > 120
-										? 'text-red-400'
-										: 'text-amber-400'
+									summary.totalRestDriftSec > 120 ? 'text-red-400' : 'text-amber-400'
 								}`}
 							/>
 							Extra Rest Drift
@@ -131,7 +135,7 @@ export function SessionSummaryModal({
 						onClick={() => void handleFinish()}
 						className="flex-1 h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold disabled:opacity-40"
 					>
-						{saving ? 'Saving…' : 'Save & Sync'}
+						{saving ? 'Saving…' : session.userId === LOCAL_USER_ID ? 'Save workout' : 'Save & Sync'}
 					</button>
 				</div>
 				{summary.completedSetsCount === 0 && (
