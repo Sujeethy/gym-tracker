@@ -12,7 +12,7 @@ export function useWakeLock(hasActiveWorkout: boolean) {
 		'wakeLock' in navigator &&
 		typeof navigator.wakeLock?.request === 'function';
 
-	const [enabled, setEnabled] = useState(true);
+	const [enabled, setEnabled] = useState(() => localStorage.getItem('ironlog:keep-awake') === '1');
 	const [active, setActive] = useState(false);
 	const sentinelRef = useRef<WakeLockSentinelLike | null>(null);
 
@@ -78,6 +78,9 @@ export function useWakeLock(hasActiveWorkout: boolean) {
 		supported,
 		active,
 		enabled,
-		toggle: () => setEnabled((v) => !v),
+		toggle: () => {
+			localStorage.setItem('ironlog:keep-awake', enabled ? '0' : '1');
+			setEnabled(!enabled);
+		},
 	};
 }

@@ -1,3 +1,4 @@
+import Logbook from './Logbook';
 import { Protection, Correct } from './Protection';
 import { saveFile, seal } from '../../lib/vault';
 import { profileKey } from '../../lib/athlete';
@@ -211,6 +212,15 @@ export function HistoryAiScreen({
 				<h1 className="text-xl font-bold tracking-tight">History &amp; AI</h1>
 				<p className="text-xs text-zinc-400">Review workouts, export your logs and manage sync.</p>
 			</div>
+
+			<Logbook
+				sessions={sessions}
+				sets={sets}
+				uid={userId}
+				exercises={exercises}
+				splits={splits}
+				sync={onTriggerSync}
+			/>
 
 			{toastMsg && (
 				<div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2.5 text-xs font-medium text-emerald-200 flex items-center gap-2">

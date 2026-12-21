@@ -1,3 +1,4 @@
+import { revise } from '../../lib/logbook';
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, LOCAL_USER_ID } from '../../lib/db';
@@ -66,6 +67,9 @@ export function Recovery({ sessions, sets }: { sessions: WorkoutSession[]; sets:
 								<p>
 									{r.key.split(':')[3]} · {new Date(r.date).toLocaleString()}
 								</p>
+								<p>
+									{r.sets.length} sets · {r.session.session_note || 'No workout notes'}
+								</p>
 								{r.sets.map((s) => {
 									const old = bySet.get(s.id);
 									return (
@@ -84,12 +88,23 @@ export function Recovery({ sessions, sets }: { sessions: WorkoutSession[]; sets:
 										if (
 											confirm(
 												i
-													? 'Restore these set values? A copy of the current version will be saved.'
+													? 'Replace the workout notes and all sets with this version? Extra sets will be removed. A copy of the current version will be saved.'
 													: 'Return workout to history?'
 											)
 										)
 											try {
-												await moveWorkout(r.session.id, r.key);
+												const live = sessions.find((s) => s.id === r.session.id);
+												if (i) {
+													if (!live || live.started_at !== r.session.started_at)
+														throw Error('Changed');
+													await revise(
+														live,
+														sets.filter((s) => s.session_id === live.id),
+														r.sets,
+														r.session.session_note,
+														true
+													);
+												} else await moveWorkout(r.session.id, r.key);
 												set('Version restored');
 											} catch {
 												set('Unable to restore. Check storage and conflicting records.');

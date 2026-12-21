@@ -1,3 +1,4 @@
+import { focusFor } from '../../lib/alternatives';
 import { type ComponentProps, useState } from 'react';
 import { ArrowLeftRight, Check, Clock, MessageSquare, Minus, Plus } from 'lucide-react';
 import { Equipment, Target } from './LiftTools';
@@ -28,7 +29,7 @@ interface ExerciseCardProps {
 	onRamp: (id: string, text: string) => void;
 	history: WorkoutSet[];
 	step: number;
-	onRepeat: () => void;
+	onRepeat: (source: 'first' | 'last', delta: number) => void;
 	exercise: ActiveExerciseDraft;
 	onOpenSwap: () => void;
 	onUpdateSet: (setId: string, patch: Partial<ActiveSetDraft>) => void;
@@ -56,6 +57,8 @@ export function ExerciseCard({
 }: ExerciseCardProps) {
 	const [swipe, touch] = useState<{ id: string; x: number; y: number }>();
 	const [expandedNoteSetId, setExpandedNoteSetId] = useState<string | null>(null);
+	const focus = focusFor(exercise.exerciseName);
+	const copied = exercise.sets.filter((s) => s.completed).at(-1);
 	const completedCount = exercise.sets.filter((s) => s.completed).length;
 	const record = personalBest(exercise, history);
 	const info = gear(p, exercise.exerciseName);
@@ -137,6 +140,19 @@ export function ExerciseCard({
 								<span>{s.rir === null ? '—' : s.rir + ' RIR'}</span>
 							</div>
 						))}
+				</details>
+			)}
+			{focus && (
+				<details className="fine">
+					<summary>{focus.focus} · alternatives</summary>
+					<p>{focus.cue}</p>
+					<button
+						className="link"
+						disabled={completedCount === exercise.sets.length}
+						onClick={onOpenSwap}
+					>
+						Compare variations · {exercise.sets.length - completedCount} sets left
+					</button>
 				</details>
 			)}
 			{/* Warm-Up / Feeler Sets */}
@@ -229,9 +245,23 @@ export function ExerciseCard({
 							}`}
 						>
 							{completedCount > 0 && exercise.sets.find((v) => !v.completed)?.id === s.id && (
-								<button className="link carry-set" onClick={onRepeat}>
-									Copy last completed set to next
-								</button>
+								<div className="copy-box">
+									<button
+										className="link carry-set"
+										aria-label="Copy last completed set to next"
+										onClick={() => onRepeat('last', 0)}
+									>
+										Copy previous · {copied?.weightKg} kg × {copied?.reps}
+									</button>
+									<div className="line">
+										<button onClick={() => onRepeat('first', 0)}>Copy first</button>
+										<button onClick={() => onRepeat('last', -1)}>Prev −1 rep</button>
+										<button onClick={() => onRepeat('last', -2)}>Prev −2</button>
+									</div>
+									<button className="link" onClick={onOpenSwap}>
+										Switch variation · {exercise.sets.length - completedCount} left
+									</button>
+								</div>
 							)}
 							<div className="flex items-center justify-between gap-2 text-xs">
 								<div className="flex items-center gap-2 min-w-0">

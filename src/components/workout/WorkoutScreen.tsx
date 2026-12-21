@@ -3,12 +3,13 @@ import { updateProfile, useAthlete } from '../../hooks/useAthlete';
 import { Celebration, Recap, feedback } from '../athlete/Rewards';
 import { SessionTools } from './LiftTools';
 import { dayKey } from '../../lib/training';
-import { useMemo, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useMemo, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
 import { db } from '../../lib/db';
 import { personalBest } from '../../lib/planner';
+const EditWorkout = lazy(() => import('../history/EditWorkout'));
 import { Dashboard } from './Dashboard';
 import { PlateTool } from './Tools';
 import { computeElapsedSec, computeSessionSummary, formatMmSs } from '../../lib/restMath';
@@ -89,7 +90,8 @@ export function WorkoutScreen({
 		return () => cancelAnimationFrame(frame);
 	}, [reveal, activeSession]);
 	const [step, setStep] = useState(() => Number(localStorage.getItem('step:' + userId)) || 2.5);
-	const { stats, p, sets: prior, today, ready } = useAthlete(userId);
+	const [editing, editWorkout] = useState<import('../../types/domain').WorkoutSession>();
+	const { sessions, stats, p, sets: prior, today, ready } = useAthlete(userId);
 	const [toast, notify] = useState('');
 	const [finished, recap] = useState('');
 	const [undo, remember] = useState<{
@@ -159,25 +161,10 @@ export function WorkoutScreen({
 	const [confirmDiscard, setConfirmDiscard] = useState<ActiveWorkoutSession | null>(null);
 	const [workoutElapsedTick, setWorkoutElapsedTick] = useState(() => Date.now());
 
-	const markAlerted = useCallback(async () => {
-		await db.activeSession
-			.where('id')
-			.equals('current')
-			.modify((draft) => {
-				if (
-					draft.userId === userId &&
-					draft.sessionId === activeSession?.sessionId &&
-					draft.restTimer.startedAt === activeSession.restTimer.startedAt
-				)
-					draft.restTimer.alerted = true;
-			});
-	}, [userId, activeSession?.sessionId, activeSession?.restTimer.startedAt]);
-
 	const restTimerView = useRestTimer(
 		p.silent && activeSession
 			? { ...activeSession.restTimer, muted: true }
-			: activeSession?.restTimer,
-		markAlerted
+			: activeSession?.restTimer
 	);
 
 	useEffect(() => {
@@ -191,10 +178,15 @@ export function WorkoutScreen({
 	// Keep top workout duration display current from startedAt timestamp
 	useEffect(() => {
 		if (!activeSession) return;
-		const id = window.setInterval(() => setWorkoutElapsedTick(Date.now()), 1000);
+		let id: number | undefined;
 		const onVis = () => {
-			if (document.visibilityState === 'visible') setWorkoutElapsedTick(Date.now());
+			clearInterval(id);
+			if (!document.hidden) {
+				setWorkoutElapsedTick(Date.now());
+				id = window.setInterval(() => setWorkoutElapsedTick(Date.now()), 1000);
+			}
 		};
+		onVis();
 		document.addEventListener('visibilitychange', onVis);
 		return () => {
 			window.clearInterval(id);
@@ -567,7 +559,8 @@ export function WorkoutScreen({
 		exerciseDraftId: string,
 		newName: string,
 		reason: SwapReason | null,
-		permanent: boolean
+		permanent: boolean,
+		one = false
 	) {
 		if (!activeSession) return;
 		const targetEx = activeSession.exercises.find((e) => e.id === exerciseDraftId);
@@ -578,7 +571,9 @@ export function WorkoutScreen({
 		const finished = targetEx.sets.filter((s) => s.completed);
 		const nextExercises = activeSession.exercises.flatMap((ex): ActiveExerciseDraft[] => {
 			if (ex.id !== exerciseDraftId) return [ex];
-			const pending = ex.sets.filter((s) => !s.completed);
+			const remaining = ex.sets.filter((s) => !s.completed);
+			const pending = one ? remaining.slice(0, 1) : remaining;
+			const tail = one ? remaining.slice(1) : [];
 			// Completed work stays on the lift that was actually performed.
 			const original: ActiveExerciseDraft[] = finished.length
 				? [
@@ -597,7 +592,11 @@ export function WorkoutScreen({
 				{
 					...ex,
 					targetSets: pending.length,
-					warmups: finished.length ? [] : ex.warmups,
+					warmups: finished.length ? [] : ex.warmups?.filter((w) => w.completed),
+					notes:
+						finished.length || !ex.notes
+							? ''
+							: 'Original plan · ' + ex.exerciseName + ' · ' + ex.notes,
 					exerciseName: newName,
 					swappedFor: permanent ? null : (ex.swappedFor ?? ex.plannedExerciseName),
 					swapReason: permanent ? null : reason,
@@ -606,13 +605,16 @@ export function WorkoutScreen({
 						return {
 							...s,
 							setNumber: idx + 1,
-							weightKg: prev?.weight_kg ?? s.weightKg,
-							reps: prev?.reps ?? s.reps,
+							weightKg: prev?.weight_kg ?? 0,
+							reps: prev?.reps ?? 10,
 							lastWeightKg: prev?.weight_kg ?? null,
 							lastReps: prev?.reps ?? null,
 						};
 					}),
 				},
+				...(tail.length
+					? [{ ...ex, id: crypto.randomUUID(), sets: tail, targetSets: tail.length, warmups: [] }]
+					: []),
 			];
 		});
 
@@ -686,10 +688,12 @@ export function WorkoutScreen({
 		};
 
 		const setRecords: WorkoutSet[] = [];
+		const counts = new Map<string, number>();
 		for (const ex of activeSession.exercises) {
-			let setNum = 1;
+			let setNum = 1 + (counts.get(ex.exerciseName) ?? 0);
 			for (const s of ex.sets) {
 				if (!s.completed) continue;
+				counts.set(ex.exerciseName, setNum);
 				setRecords.push({
 					id: s.id,
 					user_id: userId,
@@ -784,7 +788,27 @@ export function WorkoutScreen({
 		return (
 			<>
 				{finished && !p.quiet && (
-					<Recap eventId={finished} stats={stats} p={p} close={() => recap('')} />
+					<Recap
+						edit={() => {
+							editWorkout(sessions.find((s) => s.id === finished));
+							recap('');
+						}}
+						eventId={finished}
+						stats={stats}
+						p={p}
+						close={() => recap('')}
+					/>
+				)}
+				{editing && (
+					<Suspense fallback={<p>Opening workout…</p>}>
+						<EditWorkout
+							session={editing}
+							sets={prior}
+							exercises={allExercises}
+							close={() => editWorkout(undefined)}
+							sync={onTriggerSync}
+						/>
+					</Suspense>
 				)}
 				<Dashboard
 					onAthlete={onAthlete}
@@ -1050,7 +1074,7 @@ export function WorkoutScreen({
 									if (w) w.prescription = value;
 								});
 						}}
-						onRepeat={async () => {
+						onRepeat={async (source, delta) => {
 							await db.activeSession
 								.where('id')
 								.equals('current')
@@ -1058,11 +1082,11 @@ export function WorkoutScreen({
 									if (draft.sessionId !== activeSession.sessionId || draft.userId !== userId)
 										return;
 									const row = draft.exercises.find((e) => e.id === ex.id);
-									const last = row?.sets.filter((s) => s.completed).at(-1);
+									const last = row?.sets.filter((s) => s.completed).at(source === 'first' ? 0 : -1);
 									const next = row?.sets.find((s) => !s.completed);
 									if (last && next) {
 										next.weightKg = last.weightKg;
-										next.reps = last.reps;
+										next.reps = Math.max(1, last.reps + delta);
 									}
 								});
 						}}
@@ -1133,7 +1157,9 @@ export function WorkoutScreen({
 				<SwapSheet
 					exercise={swapTarget}
 					onClose={() => setSwapTargetId(null)}
-					onSwapTodayOnly={(newName, reason) => performSwap(swapTarget.id, newName, reason, false)}
+					onSwapTodayOnly={(newName, reason, one) =>
+						performSwap(swapTarget.id, newName, reason, false, one)
+					}
 					onUpdateSplitPermanently={(newName, reason) =>
 						performSwap(swapTarget.id, newName, reason, true)
 					}

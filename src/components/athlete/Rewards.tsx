@@ -136,6 +136,7 @@ function CountUp({ xp }: { xp: number }) {
 	return <>+{amount} XP</>;
 }
 export function Recap({
+	edit,
 	stats,
 	eventId,
 	p,
@@ -143,6 +144,7 @@ export function Recap({
 }: {
 	stats: Career;
 	eventId: string;
+	edit: () => void;
 	p: Profile;
 	close: () => void;
 }) {
@@ -190,6 +192,9 @@ export function Recap({
 				))}
 			</div>
 			<Share title={headline} lines={lines} />
+			<button className="link" onClick={edit}>
+				Edit workout
+			</button>
 			<button className="cta w-full mt-5" onClick={close}>
 				Continue
 			</button>

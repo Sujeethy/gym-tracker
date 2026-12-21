@@ -4,6 +4,25 @@ Mobile-first, dark-mode React PWA backed directly by Supabase (zero backend serv
 
 - **Live Mobile PWA URL:** https://sujeethy.github.io/gym-tracker/
 
+## During a workout
+
+Use **Copy previous** or **Copy first** to fill the next row. The minus shortcuts subtract one or two reps from the previous set. All remain editable until checked off. **Switch variation** changes the next set or all remaining sets. Completed work retains its original name. Options are ranked by movement focus and estimated setup difficulty. They are not measured hypertrophy rankings. See [arm position in triceps extensions](https://pubmed.ncbi.nlm.nih.gov/35819335/) and [machines versus free weights](https://pubmed.ncbi.nlm.nih.gov/34609100/).
+
+**Edit workout** appears in the recap. **History & AI → Previous sessions** shows one split across dates, including variations under the planned lift. Tap a date to edit, add or remove sets and update notes. On local accounts use Recovery → Version history to restore a previous set list and notes. The Excel panel exports selected program days or dated logbook rows from this device. Notes are included. Keep workbooks private. They are reports, not restore files.
+
+## Android rest companion
+
+IronLog Rest is an optional signed companion for Android 8+ with Chrome. The workout and history remain in the same web app. The companion is separate from the public web build.
+
+1. Install the APK on your phone. Allow notifications and Alarms & reminders. Enable Display over other apps for the draggable timer.
+2. Run the 15-second test in IronLog Rest. Lock your screen and listen for the completion notification. Check the Rest complete notification channel and Do Not Disturb if silent.
+3. Tap **Start timer & open IronLog** before each workout. Allow Chrome's local connection and check for **Android timer linked**. Leave Wake Off selected for battery savings. Start a rest and verify its countdown in the bubble before locking the phone.
+4. Finish or discard the session to stop. If the browser closes unexpectedly, tap Stop timer in the companion. A four-hour inactivity limit also stops the service when its handler runs.
+
+The Android foreground service binds only to 127.0.0.1:39476. The launch URL fragment carries a temporary pairing token. Do not share it. Commands contain the deadline, mute flag and token. No exercise names, weights or meal data are sent. A single Android alarm handles each unmuted deadline. The overlay redraws once per second during a visible countdown. The service holds no CPU or screen wake lock. System idle quotas, notification permissions and force-stop can delay or silence alerts. Browser alerts alone are best effort.
+
+To build on Windows, run android-timer/build.ps1 with -Platform pointing to Android SDK platform 35 and -Tools pointing to Build Tools 35.0.0. Install a JDK with javac, java, keytool and jar on PATH. The script keeps the APK, signing key and password under %LOCALAPPDATA%/IronLogTools. Keep that folder private and retain the signing key for future updates.
+
 ## Athlete mode
 
 - **Muscles** shows direct and supporting sets across 19 areas. The trend compares the two most recent matching sessions in the selected window, using the heaviest set and breaking ties by reps. A percentage needs matching reps or matching load. A single session establishes a baseline. This measures gym performance, not muscle size. Set the gym and weight convention before logging.

@@ -974,3 +974,182 @@ aside {
 .weekly-total strong + strong {
 	margin-left: 18px;
 }
+
+.logbook,
+.log-edit {
+	display: grid;
+	gap: 14px;
+	padding: 16px;
+	min-width: 0;
+	grid-template-columns: minmax(0, 1fr);
+	font-size: 14px;
+}
+.logbook h2 {
+	font-size: 20px;
+	font-weight: 800;
+	letter-spacing: -0.04em;
+}
+.logbook p,
+.log-edit p {
+	color: #aaa9be;
+	font-size: 12px;
+}
+.log-tabs,
+.log-grid {
+	display: flex;
+	overflow: auto;
+	max-height: 56dvh;
+	gap: 8px;
+	overscroll-behavior: contain;
+}
+.log-tabs button {
+	padding: 10px 14px;
+	white-space: nowrap;
+	background: #262531;
+	border-radius: 16px;
+}
+.log-tabs [aria-pressed='true'] {
+	background: #b59aff;
+	color: #171123;
+	font-weight: 800;
+}
+.log-grid {
+	border: 1px solid #363541;
+	border-radius: 14px;
+	display: block;
+}
+.log-grid table {
+	border-collapse: separate;
+	border-spacing: 0;
+	width: 100%;
+	font-variant-numeric: tabular-nums;
+	font-size: 13px;
+}
+.log-grid tr > * {
+	text-align: center;
+	padding: 10px 5px;
+	border-bottom: 1px solid #33313d;
+	min-width: 98px;
+}
+.log-grid th {
+	background: #232230;
+	position: sticky;
+	z-index: 1;
+}
+.log-grid thead th {
+	top: 0;
+	color: #cbbaff;
+	z-index: 2;
+}
+.log-grid th:first-child {
+	left: 0;
+	max-width: 125px;
+	text-align: left;
+	overflow-wrap: anywhere;
+	padding-left: 10px;
+}
+.log-grid thead th:first-child {
+	z-index: 3;
+}
+.log-grid tr > td:first-of-type,
+.log-grid thead th:nth-child(2) {
+	min-width: 28px;
+	color: #acaabc;
+}
+.log-grid small {
+	display: block;
+	color: #bda4ff;
+	overflow-wrap: anywhere;
+}
+.logbook summary,
+.logbook .log-option {
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+}
+.logbook .log-option input {
+	width: 20px;
+	height: 20px;
+	accent-color: #b598ff;
+}
+.logbook details button {
+	margin-top: 10px;
+}
+.log-edit fieldset {
+	border: 1px solid #3d394d;
+	padding: 12px;
+	border-radius: 14px;
+	min-width: 0;
+}
+.log-edit legend {
+	color: #b99dff;
+	padding: 0 6px;
+}
+.log-edit input,
+.log-edit select,
+.log-edit textarea,
+.logbook input[type='date'] {
+	width: 100%;
+	min-width: 0;
+	padding: 9px;
+	background: #111017;
+	color: white;
+	border-radius: 10px;
+	border: 1px solid #383544;
+	min-height: 44px;
+}
+.log-edit .trio {
+	margin: 10px 0;
+}
+.log-edit .cta {
+	position: sticky;
+	bottom: 0;
+}
+
+.alarm-status > button {
+	display: block;
+	margin: 0 auto 8px;
+	color: #c3aaff;
+	background: #282337;
+	border-radius: 99px;
+	padding: 8px 15px;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.copy-box,
+.swap-guide {
+	display: grid;
+	gap: 8px;
+	font-size: 13px;
+}
+.copy-box button,
+.swap-option {
+	min-height: 44px;
+	border-radius: 12px;
+	padding: 6px;
+	background: #292634;
+}
+.copy-box .line {
+	gap: 4px;
+}
+.swap-option {
+	text-align: left;
+	display: grid;
+	gap: 4px;
+	padding: 12px;
+}
+.swap-option[aria-pressed='true'] {
+	outline: 1px solid #ac90ff;
+	background: #332951;
+}
+.swap-option small,
+.swap-guide p {
+	font-size: 12px;
+	color: #bdb9cb;
+}
+.swap-guide a {
+	color: #bd9fff;
+}

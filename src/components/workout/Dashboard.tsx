@@ -302,6 +302,11 @@ export function Dashboard({
 					{unprotected} sessions since last backup export · Back up now
 				</button>
 			)}
+			{sessions.length > 0 && (
+				<button className="link mb-3" onClick={review}>
+					Previous sessions · Edit &amp; export ↗
+				</button>
+			)}
 			<div className="board">
 				<section className="hero">
 					<div className="eyebrow">

@@ -3,7 +3,9 @@ import { useProfile } from './hooks/useAthlete';
 import { Loader2 } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { AuthGate } from './components/layout/AuthGate';
-import { HistoryAiScreen } from './components/history/HistoryAiScreen';
+const HistoryAiScreen = lazy(async () => ({
+	default: (await import('./components/history/HistoryAiScreen')).HistoryAiScreen,
+}));
 import { ProgressScreen } from './components/progress/ProgressScreen';
 import { SplitsScreen } from './components/splits/SplitsScreen';
 import { WorkoutScreen } from './components/workout/WorkoutScreen';
@@ -12,6 +14,7 @@ import { useSyncStatus } from './hooks/useSyncStatus';
 import { useWakeLock } from './hooks/useWakeLock';
 import type { AppTab } from './types/domain';
 
+const RestAlerts = lazy(() => import('./components/workout/RestAlerts'));
 const Athlete = lazy(async () => ({
 	default: (await import('./components/athlete/Athlete')).Athlete,
 }));
@@ -67,6 +70,9 @@ export function App() {
 				toggle: wakeLock.toggle,
 			}}
 		>
+			<Suspense fallback={null}>
+				<RestAlerts key={auth.userId} uid={auth.userId} silent={!!profile.silent} />
+			</Suspense>
 			{activeTab === 'athlete' && (
 				<Suspense fallback={<p role="status">Loading athlete profile…</p>}>
 					<Athlete key={auth.userId} uid={auth.userId} />
@@ -92,12 +98,14 @@ export function App() {
 			{activeTab === 'progress' && <ProgressScreen userId={auth.userId} />}
 
 			{activeTab === 'history' && (
-				<HistoryAiScreen
-					auth={auth}
-					syncStatus={syncStatus}
-					onSyncNow={() => syncNow({ pull: true })}
-					onTriggerSync={() => void syncNow({ pull: false })}
-				/>
+				<Suspense fallback={<p role="status">Opening history…</p>}>
+					<HistoryAiScreen
+						auth={auth}
+						syncStatus={syncStatus}
+						onSyncNow={() => syncNow({ pull: true })}
+						onTriggerSync={() => void syncNow({ pull: false })}
+					/>
+				</Suspense>
 			)}
 		</AppShell>
 	);
