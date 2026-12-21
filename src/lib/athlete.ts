@@ -1,5 +1,5 @@
 import { menuSchema } from './menu';
-import { dietDay } from './dietSchema';
+import { dietDay, macros } from './dietSchema';
 import { z } from 'zod';
 import type { WorkoutSet, WorkoutSession, ActiveExerciseDraft } from '../types/domain';
 import { dayKey } from './training';
@@ -75,6 +75,21 @@ const setup = z.object({
 });
 export const profileSchema = z.object({
 	menu: menuSchema.optional(),
+	quickMeals: z
+		.record(
+			z.string().date(),
+			z.array(z.object({ id: z.string(), name: z.string().trim().min(1).max(100), values: macros }))
+		)
+		.optional(),
+	priority: z
+		.object({
+			name: z.string(),
+			gym: z.string(),
+			unit: z.string(),
+			created: z.string().datetime(),
+			before: z.string().optional(),
+		})
+		.optional(),
 	diet: z.record(z.string().date(), dietDay).optional(),
 	name: text.optional(),
 	silent: flag.optional(),

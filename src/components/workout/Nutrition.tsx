@@ -10,6 +10,7 @@ import {
 	fmt,
 	metrics,
 	rebalance,
+	reschedule,
 	riceText,
 	sum,
 	type Item,
@@ -122,13 +123,17 @@ function Adjust({
 	const diff = current.values.map((n, i) => n - before[i]);
 	const base = m.base || 'soya';
 	const extras = m.extras || [];
-	const curry = current.original.find((i) => i.key === 'veg' || i.key === 'dal');
+	const curry = current.items.find((i) => i.key === 'veg' || i.key === 'dal');
 	const workout = plan.type === 'workout';
-	const swapped = extras.some((e) => e.replace);
+	const swapped = extras.some((e) => e.replace === 'meal');
+	const locked = extras.some(
+		(e) => e.replace && ['soya', 'chicken', 'paneer', 'veg', 'dal', 'rice'].includes(e.replace)
+	);
 	const match = Math.abs(diff[0]) <= 25 && Math.abs(diff[1]) <= 5;
 	return (
 		<Sheet title={'Edit ' + row.title.toLowerCase()} close={close}>
 			<div className="nut-edit">
+				<p>{dayKey(date)} · Changes apply to this date only</p>
 				<Numbers values={current.values} />
 				<p>
 					{match ? 'Within 25 kcal and 5 g protein of original' : 'Compared with original'} ·{' '}
@@ -141,6 +146,7 @@ function Adjust({
 						<label>
 							Protein base
 							<select
+								disabled={locked}
 								value={base}
 								onChange={(e) =>
 									set(changeBase(m, e.target.value as typeof base, slot === 'dinner'))
@@ -157,6 +163,7 @@ function Adjust({
 							<label>
 								Rice setup
 								<select
+									disabled={locked}
 									value={m.curry || 'veg'}
 									onChange={(e) =>
 										set({
@@ -250,8 +257,8 @@ function Adjust({
 				{!swapped && (
 					<details>
 						<summary>Change ingredient portions</summary>
-						{current.original
-							.filter((i) => !['salt', 'creatine', 'rice', 'oil'].includes(i.key))
+						{current.items
+							.filter((i) => !i.custom && !['salt', 'creatine', 'rice', 'oil'].includes(i.key))
 							.map((i) => (
 								<label key={i.key}>
 									{i.name} · % of reference
@@ -282,7 +289,10 @@ function Adjust({
 						key={i}
 						onClick={() => set({ ...m, extras: extras.filter((_, n) => n !== i) })}
 					>
-						Remove {x.name}
+						Remove {x.name}{' '}
+						{x.replace &&
+							'· replaces ' +
+								(current.original.find((i) => i.key === x.replace)?.name ?? x.replace)}
 						{x.replace ? ' & restore original' : ''}
 					</button>
 				))}
@@ -301,7 +311,7 @@ function Adjust({
 							set({
 								...m,
 								extras: [
-									...extras,
+									...(f.get('replace') === 'meal' ? [] : extras),
 									{ name, portion, values, oil, replace: String(f.get('replace')) || undefined },
 								],
 							});
@@ -314,7 +324,7 @@ function Adjust({
 							Action
 							<select name="replace">
 								<option value="">Add to this meal</option>
-								{!swapped && <option value="meal">Replace entire meal</option>}
+								<option value="meal">Replace entire meal including extras</option>
 								{current.items
 									.filter((i) => !i.custom && i.key !== 'oil')
 									.map((i) => (
@@ -408,6 +418,113 @@ function Adjust({
 	);
 }
 type Props = { uid: string; p: Profile; today: Date; rows: CheckIn[]; close: () => void };
+function QuickLog({ uid, p, today }: Pick<Props, 'uid' | 'p' | 'today'>) {
+	const [stamp, select] = useState(dayKey(today)),
+		[error, say] = useState('');
+	const entries = p.quickMeals?.[stamp] ?? [];
+	const last = Object.keys(p.quickMeals ?? {})
+		.sort()
+		.reverse()
+		.find((k) => k < stamp && p.quickMeals?.[k]?.length);
+	async function save(next: typeof entries) {
+		try {
+			await updateProfile(uid, (v) => {
+				if (JSON.stringify(v.quickMeals?.[stamp] ?? []) !== JSON.stringify(entries)) throw Error();
+				return { ...v, quickMeals: { ...v.quickMeals, [stamp]: next } };
+			});
+			say('');
+			return true;
+		} catch {
+			say('Log changed or storage unavailable. Review the entries and retry.');
+			return false;
+		}
+	}
+	return (
+		<section className="surface nut-edit">
+			<div className="line">
+				<h2>Quick log</h2>
+				<input
+					type="date"
+					aria-label="Quick log date"
+					max={dayKey(today)}
+					value={stamp}
+					onChange={(e) => {
+						if (e.target.value && e.target.value <= dayKey(today)) select(e.target.value);
+					}}
+				/>
+			</div>
+			<p>
+				Enter the totals for one serving. Saved on this device, separate from menu and check-in
+				totals.
+			</p>
+			<Numbers values={sum(entries.map((x) => x.values))} />
+			{entries.map((x) => (
+				<div className="line" key={x.id}>
+					<div>
+						<b>{x.name}</b>
+						<Numbers values={x.values} />
+					</div>
+					<button
+						className="link"
+						aria-label={'Remove ' + x.name}
+						onClick={() => void save(entries.filter((v) => v.id !== x.id))}
+					>
+						Remove
+					</button>
+				</div>
+			))}
+			{last && (
+				<details>
+					<summary>Repeat a meal from {last}</summary>
+					{p.quickMeals?.[last].map((x) => (
+						<button
+							className="link"
+							key={x.id}
+							onClick={() => void save([...entries, { ...x, id: crypto.randomUUID() }])}
+						>
+							+ {x.name} · {x.values[0]} kcal
+						</button>
+					))}
+				</details>
+			)}
+			<form
+				key={stamp}
+				onSubmit={async (e) => {
+					e.preventDefault();
+					const form = e.currentTarget,
+						f = new FormData(form);
+					const name = String(f.get('name')).trim(),
+						values = metrics.map((k) => Number(f.get(k))) as Macros;
+					if (!name) return say('Enter a meal name.');
+					if (await save([...entries, { id: crypto.randomUUID(), name, values }])) form.reset();
+				}}
+			>
+				<label>
+					Meal and serving
+					<input name="name" placeholder="e.g. Oats · one bowl" maxLength={100} required />
+				</label>
+				<div className="duo">
+					{metrics.map((k, i) => (
+						<label key={k}>
+							{k} ({i ? 'g' : 'kcal'})
+							<input
+								name={k}
+								required
+								type="number"
+								step="any"
+								min={0}
+								max={30000}
+								inputMode="decimal"
+							/>
+						</label>
+					))}
+				</div>
+				<button className="cta w-full">Log meal</button>
+			</form>
+			{error && <p role="alert">{error}</p>}
+		</section>
+	);
+}
 export default function Nutrition(props: Props) {
 	const { p, uid, close } = props;
 	const [pending, preview] = useState<Menu>(),
@@ -434,6 +551,8 @@ export default function Nutrition(props: Props) {
 			</button>
 			<div className="surface panorama">
 				<h1>Lean bulk</h1>
+				<QuickLog {...props} />
+				<h2>Use a saved menu</h2>
 				<p>
 					Import your IronLog menu once. Your ingredients, targets and daily entries stay in this
 					browser and its device backups.
@@ -490,6 +609,7 @@ export default function Nutrition(props: Props) {
 }
 function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 	const { target, bands, reference } = menu;
+	const [version, pin] = useState('');
 	const [chosen, select] = useState(''),
 		[edit, open] = useState<Slot>(),
 		[logged, view] = useState(false),
@@ -499,6 +619,7 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 		date = new Date(stamp + 'T12:00');
 	const prior = p.diet?.[stamp];
 	const day = prior || defaultDay(date, p.diet);
+	const revision = JSON.stringify([stamp, day, menu]);
 	const plan = calculate(day, date, menu);
 	const workout = plan.type === 'workout';
 	const trend = weightTrend(rows, today);
@@ -518,7 +639,7 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 		plan.total[3] > bands[3][1];
 	const existing = p.diet?.[next]?.meals.breakfast;
 	async function save(d: DietDay) {
-		if (saving) return false;
+		if (saving || (edit && version !== revision)) return false;
 		if (calculate(d, date, menu).oil > 5) {
 			report('The selected meals exceed 5 g of counted oil. Adjust the oil first.');
 			return false;
@@ -527,7 +648,11 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 		report('');
 		try {
 			await updateProfile(uid, (v) => {
-				if (JSON.stringify(v.diet?.[stamp]) !== JSON.stringify(prior)) throw Error();
+				if (
+					JSON.stringify(v.diet?.[stamp]) !== JSON.stringify(prior) ||
+					JSON.stringify([stamp, v.diet?.[stamp] ?? defaultDay(date, v.diet), v.menu]) !== revision
+				)
+					throw Error();
 				return { ...v, diet: { ...v.diet, [stamp]: d } };
 			});
 			return true;
@@ -546,6 +671,12 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 	);
 	return (
 		<div className="nutrition private">
+			{p.quickMeals && (
+				<details>
+					<summary>Separate quick log</summary>
+					<QuickLog uid={uid} p={p} today={today} />
+				</details>
+			)}
 			<div className="line">
 				<button className="link" aria-label="Back to training" onClick={close}>
 					<ArrowLeft size={17} /> Training
@@ -582,7 +713,7 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 					disabled={saving}
 					value={day.schedule || ''}
 					onChange={(e) =>
-						void save({ ...day, schedule: (e.target.value || undefined) as DietDay['schedule'] })
+						void save(reschedule(day, date, (e.target.value || undefined) as DietDay['schedule']))
 					}
 				>
 					<option value="">Auto · {dayType(date)}</option>
@@ -739,7 +870,14 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 									)}
 								</details>
 								<div className="nut-actions">
-									<button disabled={saving} onClick={() => open(m.slot)}>
+									<button
+										disabled={saving}
+										onClick={() => {
+											select(stamp);
+											pin(revision);
+											open(m.slot);
+										}}
+									>
 										Edit
 									</button>
 									{(['skipped', 'eaten'] as const).map((s) => (
@@ -755,6 +893,8 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 														[m.slot]: {
 															...day.meals[m.slot],
 															status: m.status === s ? 'planned' : s,
+															loggedSchedule:
+																s === 'eaten' && m.status !== s ? plan.type : undefined,
 														},
 													},
 												})

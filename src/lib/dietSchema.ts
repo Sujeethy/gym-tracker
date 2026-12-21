@@ -1,6 +1,6 @@
 import { z } from 'zod';
 const amount = z.number().finite().nonnegative().max(30000);
-const macros = z.tuple([amount, amount, amount, amount]);
+export const macros = z.tuple([amount, amount, amount, amount]);
 const extra = z.object({
 	name: z.string().trim().min(1).max(100),
 	portion: z.string().trim().min(1).max(100),
@@ -11,6 +11,7 @@ const extra = z.object({
 export const slots = ['breakfast', 'snack', 'shake', 'oats', 'dinner'] as const;
 export const proteins = ['chicken', 'soya', 'paneer'] as const;
 export const settings = z.object({
+	loggedSchedule: z.enum(['workout', 'rest']).optional(),
 	status: z.enum(['planned', 'eaten', 'skipped']).optional(),
 	base: z.enum(proteins).optional(),
 	curry: z.enum(['plain', 'veg', 'dal']).optional(),

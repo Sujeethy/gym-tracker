@@ -173,9 +173,10 @@ export function SessionTools({
 	session: ActiveWorkoutSession;
 	p: Profile;
 	step: number;
-	apply: (draft: ActiveWorkoutSession) => void;
+	apply: (before: ActiveWorkoutSession, draft: ActiveWorkoutSession) => void;
 }) {
 	const [open, show] = useState(false);
+	const [snapshot, capture] = useState(session);
 	const [items, setItems] = useState(session.exercises);
 	const [pairs, setPairs] = useState(session.pairs ?? {});
 	const [warm, select] = useState('');
@@ -189,6 +190,8 @@ export function SessionTools({
 			<button
 				className="link"
 				onClick={() => {
+					capture(session);
+					select('');
 					setItems(session.exercises);
 					setPairs(session.pairs ?? {});
 					show(true);
@@ -300,7 +303,7 @@ export function SessionTools({
 									],
 								};
 							});
-							apply({ ...session, pairs, exercises });
+							apply(snapshot, { ...snapshot, pairs, exercises });
 							select('');
 							show(false);
 						}}

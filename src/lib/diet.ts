@@ -145,12 +145,26 @@ export function meal(slot: Slot, m: Meal, workout: boolean, menu: Menu) {
 		rice: items.some((i) => i.key === 'rice') ? rice : undefined,
 	};
 }
+export function reschedule(day: DietDay, date: Date, schedule: DietDay['schedule']): DietDay {
+	const shake = day.meals.shake;
+	if (shake?.status !== 'eaten' || shake.loggedSchedule) return { ...day, schedule };
+	return {
+		...day,
+		schedule,
+		meals: { ...day.meals, shake: { ...shake, loggedSchedule: day.schedule ?? dayType(date) } },
+	};
+}
 export function calculate(day: DietDay, date: Date, menu: Menu) {
 	const type = day.schedule ?? dayType(date);
 	const meals = timetable[type].map(([slot, time, title]) => {
 		const m = day.meals[slot] || {};
 		return {
-			...meal(slot, m, type === 'workout', menu),
+			...meal(
+				slot,
+				m,
+				(m.status === 'eaten' ? (m.loggedSchedule ?? type) : type) === 'workout',
+				menu
+			),
 			time,
 			title,
 			status: m.status || 'planned',

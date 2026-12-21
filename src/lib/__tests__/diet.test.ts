@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { calculate, dayType, defaultDay, meal, riceFor, rebalance, changeBase } from '../diet';
+import {
+	calculate,
+	reschedule,
+	dayType,
+	defaultDay,
+	meal,
+	riceFor,
+	rebalance,
+	changeBase,
+} from '../diet';
 import { menuSchema } from '../menu';
 import type { DietDay } from '../dietSchema';
 // Synthetic reference values keep the personal menu out of test fixtures.
@@ -28,6 +37,20 @@ const menu = menuSchema.parse({
 });
 const date = new Date('2026-12-14T12:00');
 describe('Device menu', () => {
+	it('keeps ingredients from the logged shake through schedule changes', () => {
+		const d: DietDay = { meals: { shake: { status: 'eaten' } } };
+		const rest = reschedule(d, date, 'rest');
+		expect(
+			calculate(rest, date, menu)
+				.meals.find((m) => m.slot === 'shake')!
+				.items.map((i) => i.key)
+		).toContain('salt');
+		expect(
+			calculate({ ...rest, meals: { shake: { status: 'planned' } } }, date, menu).meals.flatMap(
+				(m) => m.items.map((i) => i.key)
+			)
+		).not.toContain('salt');
+	});
 	it('reorders food by local weekday with a per-day override', () => {
 		const days = Array.from({ length: 7 }, (_, i) => dayType(new Date(2026, 11, 14 + i)));
 		expect(days).toEqual(['workout', 'workout', 'rest', 'workout', 'workout', 'workout', 'rest']);

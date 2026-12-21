@@ -50,7 +50,11 @@ export function App() {
 			simple={profile.simple}
 			battery={profile.battery}
 			activeTab={activeTab}
-			onSelectTab={setActiveTab}
+			onSelectTab={(tab) => {
+				if (activeTab === 'workout' && tab === 'workout')
+					window.dispatchEvent(new Event('ironlog:home'));
+				setActiveTab(tab);
+			}}
 			syncStatus={syncStatus}
 			onSyncNow={() => void syncNow({ pull: true })}
 			onDismissBanner={dismissBanner}

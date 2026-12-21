@@ -21,6 +21,8 @@ import { gear } from '../../lib/athlete';
 import { useAthlete, updateProfile } from '../../hooks/useAthlete';
 import { RankCard } from '../athlete/Rewards';
 import { Planner, useToday } from './Planner';
+import { priorityState, prioritize } from '../../lib/priority';
+const WeeklyReview = lazy(() => import('./WeeklyReview'));
 const Nutrition = lazy(() => import('./Nutrition'));
 import { Fuel } from './Fuel';
 import { planned, upcoming, scheduleKey, type Schedule } from '../../lib/planner';
@@ -125,10 +127,18 @@ export function Dashboard({
 			if (location.hash.startsWith('#menu=')) showDiet(true);
 		};
 		window.addEventListener('hashchange', open);
-		return () => window.removeEventListener('hashchange', open);
+		const home = () => {
+			showDiet(false);
+			window.scrollTo(0, 0);
+		};
+		window.addEventListener('ironlog:home', home);
+		return () => {
+			window.removeEventListener('hashchange', open);
+			window.removeEventListener('ironlog:home', home);
+		};
 	}, []);
 	const [selected, select] = useState<string>();
-	const [modal, show] = useState<'calendar' | 'check' | 'plan' | 'goal' | null>(null);
+	const [modal, show] = useState<'calendar' | 'check' | 'plan' | 'weekly' | 'goal' | null>(null);
 	const [offset, week] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
@@ -174,17 +184,18 @@ export function Dashboard({
 		.filter((s) => previousIds.has(s.session_id))
 		.reduce((n, s) => n + s.weight_kg * s.reps, 0);
 	const [budget, setBudget] = useState(0);
-	const full = list(next);
+	const priority = priorityState(p, sets);
+	const full = prioritize(list(next), priority?.active);
 	const widgets = p.widgets || ['Rank', 'Briefing'];
 	const latestWin = stats.wins.at(-1);
-	const pinned = full.filter((e) => gear(p, e.name).pinned);
+	const pinned = full.filter((e) => gear(p, e.name).pinned || e.name === priority?.active);
 	const cost = (e: SplitExercise) => e.target_sets * (35 + e.target_rest_sec);
 	let available = budget * 60 - pinned.reduce((n, e) => n + cost(e), 0);
 	const items = !budget
 		? full
 		: full.filter((e, i) => {
 				const info = gear(p, e.name);
-				if (info.pinned) return true;
+				if (pinned.includes(e)) return true;
 				if (!info.available) return false;
 				if (cost(e) <= available || (!pinned.length && i === 0)) {
 					available -= cost(e);
@@ -301,7 +312,7 @@ export function Dashboard({
 					{scheduled ? (
 						<p>
 							<Dumbbell size={17} />
-							{full.length} exercises <Layers3 size={17} />
+							{list(scheduled).length} exercises <Layers3 size={17} />
 							{count(scheduled)} sets
 						</p>
 					) : (
@@ -345,6 +356,37 @@ export function Dashboard({
 					{error && !modal && <p role="alert">{error}</p>}
 				</section>
 				<section className="panel week">
+					{!p.privacy && (
+						<button className="weekly-entry" onClick={() => show('weekly')}>
+							<Sparkles size={18} />
+							<span>
+								Weekly review
+								<small>
+									{priority?.after
+										? 'Result ready · ' + p.priority?.name
+										: priority?.paused
+											? 'Priority paused'
+											: priority?.active
+												? 'First up · ' + priority.active
+												: 'Choose your next training focus'}
+								</small>
+							</span>
+							<ArrowRight size={17} />
+						</button>
+					)}
+					{modal === 'weekly' && !p.privacy && (
+						<Suspense fallback={<p>Opening review…</p>}>
+							<WeeklyReview
+								uid={userId}
+								today={today}
+								p={p}
+								sessions={sessions}
+								sets={sets}
+								exercises={plan.flatMap(list)}
+								close={close}
+							/>
+						</Suspense>
+					)}
 					<div className="line">
 						<h2>{offset ? dayLabel(days[0]) + ' – ' + dayLabel(days[6]) : 'This week'}</h2>
 						<div className="flex">

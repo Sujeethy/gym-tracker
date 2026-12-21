@@ -166,7 +166,7 @@ export function Coach({
 	light: boolean;
 	today: Date;
 	current?: string;
-	undo: (s: Draft | null) => void;
+	undo: (s: { before: Draft; after: Draft } | null) => void;
 	focus: (v: string | null) => void;
 	swap: (id: string, name: string, reason: 'busy', perm: boolean) => Promise<void>;
 }) {
@@ -186,13 +186,14 @@ export function Coach({
 	);
 	async function apply(change: (d: Draft) => void, record = true) {
 		try {
-			await db.transaction('rw', db.activeSession, async () => {
+			const after = await db.transaction('rw', db.activeSession, async () => {
 				const d = await db.activeSession.get('current');
 				if (!d || JSON.stringify(d) !== JSON.stringify(s)) throw Error();
 				change(d);
 				await db.activeSession.put(d);
+				return d;
 			});
-			undo(record ? s : null);
+			undo(record ? { before: s, after } : null);
 			say('');
 			open('');
 			return true;

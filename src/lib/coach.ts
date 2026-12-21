@@ -232,7 +232,26 @@ export function prescription(
 										? 'Repeat · incomplete history'
 										: 'Match last time';
 		if (!hold && last && goal && match) {
-			if (
+			const top = prev[0].weight_kg;
+			const lag = prev.findIndex((v) => v.weight_kg < top);
+			const catchUp =
+				p.minimal &&
+				lag > 0 &&
+				prev.length === same.length &&
+				prev.every(
+					(v, j) =>
+						v.reps >= +match[2] &&
+						v.rir !== 0 &&
+						v.weight_kg > 0 &&
+						(j < lag ? v.weight_kg === top : v.weight_kg === prev[lag].weight_kg)
+				) &&
+				top <= +(prev[lag].weight_kg + (info.step || step)).toFixed(2) &&
+				(!stack.length || stack.includes(top));
+			if (catchUp && n === lag) {
+				weight = top;
+				reps = +match[1];
+				why = 'Smallest change · bring one set up';
+			} else if (
 				goal.w > prev[0].weight_kg &&
 				prev.every((v) => v.reps >= +match[2] && v.weight_kg === weight && v.rir !== 0)
 			) {

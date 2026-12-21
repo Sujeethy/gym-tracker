@@ -139,11 +139,6 @@ export function ExerciseCard({
 						))}
 				</details>
 			)}
-			{completedCount > 0 && completedCount < exercise.sets.length && (
-				<button className="link" onClick={onRepeat}>
-					Copy last completed set to next
-				</button>
-			)}
 			{/* Warm-Up / Feeler Sets */}
 			{warmups.length > 0 && (
 				<div className="space-y-1.5">
@@ -204,6 +199,7 @@ export function ExerciseCard({
 					const showNote = expandedNoteSetId === s.id || s.note.trim().length > 0;
 					return (
 						<div
+							id={'work-' + s.id}
 							key={s.id}
 							onTouchStart={(e) => {
 								if (
@@ -232,6 +228,11 @@ export function ExerciseCard({
 									: 'bg-zinc-950/70 border-zinc-800/90'
 							}`}
 						>
+							{completedCount > 0 && exercise.sets.find((v) => !v.completed)?.id === s.id && (
+								<button className="link carry-set" onClick={onRepeat}>
+									Copy last completed set to next
+								</button>
+							)}
 							<div className="flex items-center justify-between gap-2 text-xs">
 								<div className="flex items-center gap-2 min-w-0">
 									<span className="w-6 h-6 rounded-md bg-zinc-800 text-zinc-200 font-bold flex items-center justify-center tabular-nums">

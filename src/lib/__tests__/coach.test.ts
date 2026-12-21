@@ -1,3 +1,4 @@
+import { priorityState, prioritize } from '../priority';
 import 'fake-indexeddb/auto';
 import { it, expect } from 'vitest';
 import { buildMyProgramSeed } from '../myProgramSeed';
@@ -69,4 +70,61 @@ it('recovers the same IDs from the bin and blocks a damaged copy', async () => {
 	expect((await db.workoutSets.toArray()).map((v) => v.id).sort()).toEqual(
 		work.map((v) => v.id).sort()
 	);
+});
+
+it('advances one trailing set at a time after a partial load increase', () => {
+	const plan = (weights: number[], reps = 12) =>
+		prescription(
+			ex,
+			weights.map((weight_kg, i) => ({
+				...sets[0],
+				set_number: i + 1,
+				weight_kg,
+				reps: i ? 12 : reps,
+				rir: 1,
+			})),
+			{ minimal: true },
+			2.5,
+			false,
+			today
+		).map((r) => [r.weight, r.reps]);
+	expect(plan([22.5, 20, 20])).toEqual([
+		[22.5, 12],
+		[22.5, 8],
+		[20, 12],
+	]);
+	expect(plan([22.5, 22.5, 20])[2]).toEqual([22.5, 8]);
+	expect(plan([22.5, 20, 20], 10)[1]).toEqual([20, 12]);
+	expect(plan([30, 20, 20])[1]).toEqual([20, 12]);
+});
+
+it('keeps priority until a comparable working set and preserves the saved order', () => {
+	const name = exercises[1].name;
+	const priority = {
+		name,
+		gym: 'Home gym',
+		unit: 'Logged kg',
+		created: '2026-12-21T08:00:00.000Z',
+		before: 'a',
+	};
+	const before = {
+		...sets[0],
+		id: 'a',
+		exercise_name: name,
+		completed_at: '2026-12-14T08:00:00.000Z',
+	};
+	const after = { ...before, id: 'b', session_id: 'new', completed_at: '2026-12-22T08:00:00.000Z' };
+	const p = { priority };
+	expect(priorityState(p, [before])?.active).toBe(name);
+	expect(priorityState({ ...p, gym: 'Elsewhere' }, [before, after])?.paused).toBe(true);
+	expect(
+		priorityState(
+			{ ...p, tags: { b: { gym: 'Home gym', unit: 'Logged kg', side: 'Left', kind: 'Working' } } },
+			[before, after]
+		)?.active
+	).toBe(name);
+	expect(priorityState(p, [after, before])).toMatchObject({ before, after, active: undefined });
+	const original = exercises[0];
+	expect(prioritize(exercises, name)[0]).toBe(exercises[1]);
+	expect(exercises[0]).toBe(original);
 });

@@ -29,7 +29,8 @@ try {
 	const field = (name, v) => page.getByLabel(name, { exact: true }).first().fill(v);
 	await click('Preview workout');
 	await click('Add program & start');
-	await click('Focus mode');
+	await expect(page.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
+	await click('Tools +');
 	await click('Session plan ↗');
 	await click('Accept targets');
 	await click('Gym tools');
@@ -37,6 +38,7 @@ try {
 	await expect(page.getByText('Workout paused')).toBeVisible();
 	await page.reload();
 	await click('Resume training');
+	await click('Tools +');
 	await click('Gym tools');
 	await click('Machine busy · move to end');
 	await click('Undo');

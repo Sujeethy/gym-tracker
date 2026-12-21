@@ -16,7 +16,7 @@ try {
 	await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
 	await click('Preview workout');
 	await click('Add program & start');
-	await click('Focus mode');
+	await expect(page.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
 	await click('Equipment');
 	await input('Increment (kg)', '1.25');
 	await click('Save equipment');
@@ -32,13 +32,13 @@ try {
 	await click('Last time & short sessions');
 	await click('30 min');
 	await page.getByRole('dialog').getByRole('button', { name: 'Start workout' }).click();
-	await click('Focus mode');
+	await expect(page.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
 	await click('Increase weight');
 	await expect(page.getByLabel('Weight in kg').first()).toHaveValue('21.25');
 	await click('Complete set');
 	await expect(page.locator('.win-toast')).toContainText('Weight PR');
 	await click('Undo');
-	await expect(page.getByText('0 kg lifted')).toBeVisible();
+	await expect(page.getByText('0 kg lifted', { exact: true })).toBeVisible();
 	await click('Complete set');
 	await click('Finish');
 	await click('Save workout');

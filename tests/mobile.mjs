@@ -20,7 +20,7 @@ try {
 	await expect(page.getByText('72.35 kg', { exact: true })).toBeVisible();
 	await click('Preview workout');
 	await click('Add program & start');
-	await click('Focus mode');
+	await expect(page.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
 	await click('Next');
 	await click('Previous');
 	await page.getByLabel('Weight increment').selectOption('1.25');
