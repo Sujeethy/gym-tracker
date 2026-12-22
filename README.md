@@ -14,14 +14,16 @@ Use **Copy previous** or **Copy first** to fill the next row. The minus shortcut
 
 IronLog Rest is an optional signed companion for Android 8+ with Chrome. The workout and history remain in the same web app. The companion is separate from the public web build.
 
-1. Install the APK on your phone. Allow notifications and Alarms & reminders. Enable Display over other apps for the draggable timer.
+1. Download `IronLog-Rest.apk` from the [`android-timer` GitHub Release](https://github.com/Sujeethy/gym-tracker/releases/tag/android-timer) (or build it yourself below) and install it on your phone. Allow notifications, **Alarms & reminders**, and **Display over other apps** for the draggable floating bubble.
 2. Run the 15-second test in IronLog Rest. Lock your screen and listen for the completion notification. Check the Rest complete notification channel and Do Not Disturb if silent.
 3. Tap **Start timer & open IronLog** before each workout. Allow Chrome's local connection and check for **Android timer linked**. Leave Wake Off selected for battery savings. Start a rest and verify its countdown in the bubble before locking the phone.
 4. Finish or discard the session to stop. If the browser closes unexpectedly, tap Stop timer in the companion. A four-hour inactivity limit also stops the service when its handler runs.
 
 The Android foreground service binds only to 127.0.0.1:39476. The launch URL fragment carries a temporary pairing token. Do not share it. Commands contain the deadline, mute flag and token. No exercise names, weights or meal data are sent. A single Android alarm handles each unmuted deadline. The overlay redraws once per second during a visible countdown. The service holds no CPU or screen wake lock. System idle quotas, notification permissions and force-stop can delay or silence alerts. Browser alerts alone are best effort.
 
-To build on Windows, run android-timer/build.ps1 with -Platform pointing to Android SDK platform 35 and -Tools pointing to Build Tools 35.0.0. Install a JDK with javac, java, keytool and jar on PATH. The script keeps the APK, signing key and password under %LOCALAPPDATA%/IronLogTools. Keep that folder private and retain the signing key for future updates.
+To build in CI, `.github/workflows/build-android-timer.yml` runs `android-timer/build.sh` and publishes the APK to the `android-timer` release. To preserve the same signing key across CI rebuilds so Android updates in place, optionally set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, and `ANDROID_KEY_ALIAS` (otherwise CI signs with a temporary key).
+
+To build on Linux with Android SDK platform 35, Build Tools 35.x, and a JDK installed, run `OUT_APK=/path/to/IronLog-Rest.apk bash android-timer/build.sh`. To build on Windows, run `android-timer/build.ps1` with `-Platform` pointing to Android SDK platform 35 and `-Tools` pointing to Build Tools 35.0.0, with `javac`, `java`, `keytool`, and `jar` on PATH. The Windows script keeps the APK, signing key, and password under `%LOCALAPPDATA%/IronLogTools`. Keep that folder private and retain the signing key for future updates.
 
 ## Athlete mode
 

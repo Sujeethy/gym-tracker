@@ -5,6 +5,8 @@ import { playRestCompleteChime, unlockAudio, vibrateRestComplete } from '../../l
 import { Sheet } from './Tools';
 const storage = 'ironlog:rest-pair';
 const enabled = 'ironlog:rest-notifications';
+const apkUrl =
+	'https://github.com/Sujeethy/gym-tracker/releases/download/android-timer/IronLog-Rest.apk';
 function token() {
 	const hash = location.hash.slice(1);
 	if (/^ironTimer=[a-f0-9-]{36}$/.test(hash)) {
@@ -20,7 +22,7 @@ async function command(key: string, due: number, muted: boolean) {
 		cache: 'no-store',
 		referrerPolicy: 'no-referrer',
 		redirect: 'error',
-		signal: AbortSignal.timeout(10000),
+		signal: AbortSignal.timeout(20000),
 		headers: { 'X-Iron-Key': key, 'X-Iron-Due': String(due), 'X-Iron-Mute': muted ? '1' : '0' },
 	} as RequestInit);
 	if (res.status !== 204) throw Error();
@@ -46,11 +48,14 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 	const id = session?.sessionId;
 	useEffect(() => {
 		const read = () => pair(token());
+		const showSheet = () => open(true);
 		window.addEventListener('hashchange', read);
 		window.addEventListener('storage', read);
+		window.addEventListener('ironlog:rest-alerts', showSheet);
 		return () => {
 			window.removeEventListener('hashchange', read);
 			window.removeEventListener('storage', read);
+			window.removeEventListener('ironlog:rest-alerts', showSheet);
 		};
 	}, []);
 	const loaded = session !== undefined;
@@ -66,7 +71,8 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 		status('Connecting…');
 		pending.current = pending.current.then(async () => {
 			if (!active) return;
-			try {
+			const started = Date.now();
+			const run = async () => {
 				await command(key, stop ? -1 : due, muted);
 				if (!active) return;
 				connected.current = due;
@@ -76,7 +82,20 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 					pair('');
 					status('');
 				} else status('Android timer linked');
+			};
+			try {
+				await run();
 			} catch {
+				if (active && Date.now() - started < 3000) {
+					await new Promise((r) => setTimeout(r, 700));
+					if (!active) return;
+					try {
+						await run();
+						return;
+					} catch {
+						/* Show offline status below */
+					}
+				}
 				if (active) {
 					connected.current = 0;
 					status('Timer offline · reconnect');
@@ -143,22 +162,27 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 			document.removeEventListener('visibilitychange', check);
 		};
 	}, [due, began, sec, id, timer?.alerted, muted, web]);
-	if (!id && !key) return null;
+	if (!id && !key && !show) return null;
 	return (
 		<div className="alarm-status">
-			<button onClick={() => open(true)}>
-				{key ? state || 'Connect timer' : web ? 'Rest alerts · browser' : 'Rest alerts'}
-				{muted ? ' · muted' : ''} ↗
-			</button>
+			{(id || key) && (
+				<button onClick={() => open(true)}>
+					{key ? state || 'Connect timer' : web ? 'Rest alerts · browser' : 'Rest alerts'}
+					{muted ? ' · muted' : ''} ↗
+				</button>
+			)}
 			{show && (
 				<Sheet title="Rest alerts" close={() => open(false)}>
 					<div className="log-edit">
 						<b>Android · screen off & floating timer</b>
 						<p>
-							Open IronLog Rest before training. Allow notifications, alarms and optionally display
-							over other apps. Start there and allow Chrome to connect to this phone. Your workout
-							stays in Chrome.
+							Install IronLog Rest, allow notifications, alarms, and Display over other apps, then
+							tap Start timer &amp; open IronLog before training. Allow Chrome to connect to this
+							phone. Your workout stays in Chrome.
 						</p>
+						<a className="secondary" href={apkUrl} target="_blank" rel="noreferrer">
+							Download IronLog Rest APK (Android)
+						</a>
 						{key && (
 							<button className="secondary" onClick={() => retry((t) => t + 1)}>
 								Reconnect Android timer

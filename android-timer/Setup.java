@@ -26,7 +26,7 @@ public class Setup extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(44,110,44,120);
         scroll.addView(panel);scroll.setBackgroundColor(0xff14131c);setContentView(scroll);
         text("IronLog  /  Rest",30);
-        text("Allow alerts and precise timing. Floating over other apps is optional. Return here after each setting.",16);
+        text("Allow alerts and precise timing. Enable Display over other apps to show the floating countdown bubble over other apps. Return here after each setting.",16);
         Uri pkg=Uri.parse("package:"+getPackageName());
         boolean enabled=getSystemService(NotificationManager.class).areNotificationsEnabled();
         boolean precise=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();
@@ -37,7 +37,7 @@ public class Setup extends Activity {
             }else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
         });
         if(Build.VERSION.SDK_INT>=31)action(precise?"✓ Alarms & reminders":"Allow alarms & reminders",()->startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,pkg)));
-        action((Settings.canDrawOverlays(this)?"✓ ":"")+"Display over other apps",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,pkg)));
+        action(Settings.canDrawOverlays(this)?"✓ Floating bubble enabled":"Allow floating bubble (Display over other apps)",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,pkg)));
         if(enabled)action(Bell.enabled(this)?"Rest complete · sound settings":"Enable Rest complete alerts",()->startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,"ready")));
         if(Bell.enabled(this)&&precise){
             action("Test in 15 seconds · lock your phone",()->{
@@ -48,9 +48,16 @@ public class Setup extends Activity {
             text("Before each workout, start here and allow Chrome’s local connection. Only timer commands stay on this phone. Drag the bubble to move it.",16);
             action("Start timer & open IronLog",()->{
                 String key=UUID.randomUUID().toString();
-                Intent page=new Intent(Intent.ACTION_VIEW,Uri.parse("https://sujeethy.github.io/gym-tracker/#ironTimer="+key)).setPackage("com.android.chrome");
+                Uri url=Uri.parse("https://sujeethy.github.io/gym-tracker/#ironTimer="+key);
+                if(!Settings.canDrawOverlays(this)){
+                    Toast.makeText(this,"Floating bubble off — allow Display over other apps to show it",Toast.LENGTH_LONG).show();
+                }
                 startForegroundService(new Intent(this,Rest.class).putExtra("key",key));
-                startActivity(page);
+                try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,url).setPackage("com.android.chrome"));
+                }catch(ActivityNotFoundException e){
+                    startActivity(new Intent(Intent.ACTION_VIEW,url));
+                }
             });
         }
         action("Stop timer",()->{Bell.cancel(this);stopService(new Intent(this,Rest.class));finish();});

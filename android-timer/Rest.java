@@ -67,7 +67,7 @@ public class Rest extends Service {
             public boolean onTouch(View b,MotionEvent e){
                 if(e.getAction()==MotionEvent.ACTION_DOWN){x=e.getRawX()-l.x;y=e.getRawY()-l.y;}
                 if(e.getAction()==MotionEvent.ACTION_MOVE){
-                    l.x=(int)(e.getRawX()-x);l.y=(int)(e.getRawY()-y);wm.updateViewLayout(v,l);
+                    l.x=Math.max(0,(int)(e.getRawX()-x));l.y=Math.max(0,(int)(e.getRawY()-y));wm.updateViewLayout(v,l);
                 }
                 return true;
             }
@@ -75,7 +75,8 @@ public class Rest extends Service {
         try{wm.addView(v,l);bubble=v;render.run();}catch(RuntimeException ignored){}
     }
     @Override public int onStartCommand(Intent i,int flags,int start){
-        key=i.getStringExtra("key");
+        String next=i==null?null:i.getStringExtra("key");
+        if(next!=null)key=next;
         if(!running){Bell.cancel(this);running=true;new Thread(this::listen,"RestPair").start();}
         overlay();resetExpiry();
         return START_NOT_STICKY;

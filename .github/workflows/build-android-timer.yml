@@ -1,0 +1,83 @@
+name: Build Android Timer APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-timer/**'
+      - 'public/icons/icon-192.png'
+      - '.github/workflows/build-android-timer.yml'
+  pull_request:
+    paths:
+      - 'android-timer/**'
+      - 'public/icons/icon-192.png'
+      - '.github/workflows/build-android-timer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK 35 and Build Tools 35
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || ! find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d -name '35.*' | grep -q .; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Build and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          OUT_APK="$RUNNER_TEMP/IronLog-Rest.apk" bash android-timer/build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IronLog-Rest-APK
+          path: ${{ runner.temp }}/IronLog-Rest.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="$RUNNER_TEMP/IronLog-Rest.apk"
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          sed 's/^          //' <<EOF > "$RUNNER_TEMP/release-notes.md"
+          Optional Android 8+ floating countdown bubble and lock-screen rest alert companion for [IronLog](https://sujeethy.github.io/gym-tracker/).
+
+          ### Install & use
+          1. Download and install \`IronLog-Rest.apk\` on your Android phone.
+          2. Open **IronLog Rest** and allow **Notifications**, **Alarms & reminders**, and **Display over other apps** (for the floating bubble).
+          3. Run the 15-second lock-screen test to confirm alerts sound/vibrate when locked.
+          4. Before each workout, tap **Start timer & open IronLog** inside **IronLog Rest** and allow Chrome's local network prompt so IronLog shows **Android timer linked**.
+
+          ### Checksum
+          - SHA-256: \`${SHA}\`
+          EOF
+          if gh release view android-timer >/dev/null 2>&1; then
+            gh release upload android-timer "$APK" --clobber
+            gh release edit android-timer --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create android-timer "$APK" \
+              --title "IronLog Rest (Android Floating Timer)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
