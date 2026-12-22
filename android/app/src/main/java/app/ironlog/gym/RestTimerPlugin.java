@@ -157,10 +157,23 @@ public class RestTimerPlugin extends Plugin {
         return result;
     }
 
+    static long parseLongValue(Object raw, long fallback) {
+        if (raw instanceof Number) {
+            return ((Number) raw).longValue();
+        }
+        if (raw instanceof String) {
+            try {
+                return Long.parseLong(((String) raw).trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
     @PluginMethod
     public void syncTimer(PluginCall call) {
-        Double rawDue = call.getDouble("due", 0.0);
-        long due = rawDue == null ? 0L : Math.round(rawDue);
+        long due = parseLongValue(call.getData().opt("due"), 0L);
         boolean muted = Boolean.TRUE.equals(call.getBoolean("muted", false));
         String label = call.getString("label", "");
         boolean showOverlay = Boolean.TRUE.equals(call.getBoolean("showOverlay", true));
@@ -169,8 +182,7 @@ public class RestTimerPlugin extends Plugin {
 
     @PluginMethod
     public void testTimer(PluginCall call) {
-        Integer rawSec = call.getInt("seconds", 15);
-        int seconds = rawSec == null ? 15 : Math.max(3, Math.min(300, rawSec));
+        int seconds = (int) Math.max(3L, Math.min(300L, parseLongValue(call.getData().opt("seconds"), 15L)));
         long due = System.currentTimeMillis() + seconds * 1000L;
         call.resolve(applyTimer(getContext(), due, false, "Test rest", true));
     }

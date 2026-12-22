@@ -107,11 +107,11 @@ jobs:
             echo "IRONLOG_KEY_PASS=$PASS" >> "$GITHUB_ENV"
           fi
 
-      - name: Build signed release APK
+      - name: Run unit tests and build signed release APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
 
       - name: Verify APK signature and checksum
         run: |
