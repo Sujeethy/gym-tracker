@@ -10,18 +10,21 @@ Use **Copy previous** or **Copy first** to fill the next row. The minus shortcut
 
 **Edit workout** appears in the recap. **History & AI → Previous sessions** shows one split across dates, including variations under the planned lift. Tap a date to edit, add or remove sets and update notes. On local accounts use Recovery → Version history to restore a previous set list and notes. The Excel panel exports selected program days or dated logbook rows from this device. Notes are included. Keep workbooks private. They are reports, not restore files.
 
-## Android rest companion
+## Android app (single APK with built-in floating timer)
 
-IronLog Rest is an optional signed companion for Android 8+ with Chrome. The workout and history remain in the same web app. The companion is separate from the public web build.
+IronLog ships as a single unified Android APK built with Capacitor from this same codebase (wrapping the web app and adding native floating countdown overlay, exact lock-screen rest alarms, and Android share-sheet file exports). No separate companion app or local pairing is required.
 
-1. Install the APK on your phone. Allow notifications and Alarms & reminders. Enable Display over other apps for the draggable timer.
-2. Run the 15-second test in IronLog Rest. Lock your screen and listen for the completion notification. Check the Rest complete notification channel and Do Not Disturb if silent.
-3. Tap **Start timer & open IronLog** before each workout. Allow Chrome's local connection and check for **Android timer linked**. Leave Wake Off selected for battery savings. Start a rest and verify its countdown in the bubble before locking the phone.
-4. Finish or discard the session to stop. If the browser closes unexpectedly, tap Stop timer in the companion. A four-hour inactivity limit also stops the service when its handler runs.
+1. Download `IronLog.apk` from the [`android-app` GitHub Release](https://github.com/Sujeethy/gym-tracker/releases/tag/android-app) and install it on your Android phone.
+2. Open **IronLog** → **Quick tools → Floating timer & alerts** (or tap the **Enable floating timer ↗** pill during a workout).
+3. Allow **Notifications**, **Alarms & reminders**, and **Display over other apps** for the draggable countdown bubble. Tap **Test floating timer (15s)** and switch apps or lock your screen to verify alerts.
+4. During a workout, checking off a set starts the floating bubble and exact alarm automatically. Tap the bubble anytime to jump back into IronLog. Leave **Wake Off** selected to save battery.
+5. Sign in with your Supabase account (or restore an encrypted backup from **History & AI**) to bring over existing workout history.
 
-The Android foreground service binds only to 127.0.0.1:39476. The launch URL fragment carries a temporary pairing token. Do not share it. Commands contain the deadline, mute flag and token. No exercise names, weights or meal data are sent. A single Android alarm handles each unmuted deadline. The overlay redraws once per second during a visible countdown. The service holds no CPU or screen wake lock. System idle quotas, notification permissions and force-stop can delay or silence alerts. Browser alerts alone are best effort.
+The floating overlay redraws once per second only while the screen is interactive and holds no CPU or screen wake lock. System battery optimization, notification settings, Do Not Disturb, or force-stopping the app can delay or silence alerts.
 
-To build on Windows, run android-timer/build.ps1 with -Platform pointing to Android SDK platform 35 and -Tools pointing to Build Tools 35.0.0. Install a JDK with javac, java, keytool and jar on PATH. The script keeps the APK, signing key and password under %LOCALAPPDATA%/IronLogTools. Keep that folder private and retain the signing key for future updates.
+To build locally, run `npm run build:android` to build the web bundle and sync into `android/`, then run `cd android && ./gradlew assembleRelease` (or open `android/` in Android Studio). Release signing uses optional environment variables `IRONLOG_KEYSTORE_PATH`, `IRONLOG_KEYSTORE_PASS`, `IRONLOG_KEY_ALIAS`, and `IRONLOG_KEY_PASS`.
+
+In CI, `.github/workflows/build-android-apk.yml` builds, signs, verifies, and publishes `IronLog.apk` to the `android-app` release. To keep the same signing key across CI updates so Android upgrades in place, optionally set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, and `ANDROID_KEY_ALIAS` (otherwise CI signs with a temporary key).
 
 ## Athlete mode
 

@@ -10,31 +10,19 @@ try {
 		viewport: { width: 375, height: 810 },
 		timezoneId: 'Asia/Kolkata',
 	});
-	const errors = [],
-		commands = [];
+	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.setDefaultTimeout(9000);
-	await page.route('http://127.0.0.1:39476/rest', async (route) => {
-		const headers = route.request().headers();
-		commands.push(Number(headers['x-iron-due']));
-		await route.fulfill({
-			status: 204,
-			headers: { 'Access-Control-Allow-Origin': new URL(url).origin },
-		});
-	});
 	const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
 	await page.clock.setFixedTime(new Date('2026-12-21T07:30:00Z'));
-	await page.goto(url + '#ironTimer=11111111-2222-3333-4444-555555555555');
-	await expect(page.getByText('Android timer linked', { exact: false })).toBeVisible();
+	await page.goto(url);
 	await click('Preview workout');
 	await click('Add program & start');
 	await page.getByLabel('Weight in kg').first().fill('25');
 	await click('Complete set');
-	await expect.poll(() => commands.at(-1)).toBe(Date.parse('2026-12-21T07:32:30Z'));
+	await expect(page.getByRole('button', { name: '30s', exact: true })).toBeVisible();
 	await click('30s');
-	await expect.poll(() => commands.at(-1)).toBe(Date.parse('2026-12-21T07:33:00Z'));
 	await click('Dismiss rest timer');
-	await expect.poll(() => commands.at(-1)).toBe(0);
 	await click('Prev −1 rep');
 	await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('25');
 	await expect(page.locator('[id^=work-]').nth(1).locator('input[type=number]').nth(1)).toHaveValue(
@@ -57,7 +45,6 @@ try {
 	await expect(page.getByRole('heading', { name: 'Incline Smith Machine Press' })).toBeVisible();
 	await click('Finish');
 	await click('Save workout');
-	await expect.poll(() => commands.at(-1)).toBe(-1);
 	await click('Edit workout');
 	await page.getByRole('dialog').getByLabel('kg', { exact: true }).first().fill('26');
 	await click('+ Same lift');

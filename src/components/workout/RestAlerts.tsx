@@ -1,92 +1,114 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { db } from '../../lib/db';
 import { playRestCompleteChime, unlockAudio, vibrateRestComplete } from '../../lib/audio';
+import {
+	ANDROID_APK_URL,
+	IronLogTimer,
+	isNativeAndroid,
+	type NativeTimerStatus,
+} from '../../lib/nativeTimer';
 import { Sheet } from './Tools';
-const storage = 'ironlog:rest-pair';
-const enabled = 'ironlog:rest-notifications';
-function token() {
-	const hash = location.hash.slice(1);
-	if (/^ironTimer=[a-f0-9-]{36}$/.test(hash)) {
-		localStorage.setItem(storage, hash.slice(10));
-		history.replaceState(history.state, '', location.pathname + location.search);
-	}
-	return localStorage.getItem(storage) || '';
-}
-async function command(key: string, due: number, muted: boolean) {
-	const res = await fetch('http://127.0.0.1:39476/rest', {
-		method: 'POST',
-		targetAddressSpace: 'loopback',
-		cache: 'no-store',
-		referrerPolicy: 'no-referrer',
-		redirect: 'error',
-		signal: AbortSignal.timeout(10000),
-		headers: { 'X-Iron-Key': key, 'X-Iron-Due': String(due), 'X-Iron-Mute': muted ? '1' : '0' },
-	} as RequestInit);
-	if (res.status !== 204) throw Error();
-}
+
+const webAlertsKey = 'ironlog:rest-notifications';
+const bubblePrefKey = 'ironlog:floating-bubble';
+
+const defaultStatus: NativeTimerStatus = {
+	notifications: false,
+	readyChannel: false,
+	exactAlarms: false,
+	overlay: false,
+	running: false,
+};
+
 export default function RestAlerts({ uid, silent }: { uid: string; silent: boolean }) {
+	const native = isNativeAndroid();
 	const session = useLiveQuery(async () => {
 		const d = await db.activeSession.get('current');
 		return d?.userId === uid ? d : null;
 	}, [uid]);
-	const [key, pair] = useState(token),
-		[state, status] = useState(''),
-		[show, open] = useState(false),
-		[tries, retry] = useState(0);
-	const [web, setWeb] = useState(() => localStorage.getItem(enabled) === '1'),
-		[msg, say] = useState('');
+
+	const [show, open] = useState(false);
+	const [web, setWeb] = useState(() => localStorage.getItem(webAlertsKey) === '1');
+	const [bubbleEnabled, setBubbleEnabled] = useState(
+		() => localStorage.getItem(bubblePrefKey) !== '0'
+	);
+	const [nativeStatus, setNativeStatus] = useState<NativeTimerStatus>(defaultStatus);
+	const [msg, say] = useState('');
+
 	const timer = session?.restTimer;
-	const began = timer?.startedAt,
-		sec = timer?.targetSec ?? 0,
-		muted = !!timer?.muted || silent;
+	const began = timer?.startedAt;
+	const sec = timer?.targetSec ?? 0;
+	const muted = !!timer?.muted || silent;
 	const due = began && !session?.pausedAt ? began + sec * 1000 : 0;
-	const connected = useRef(0),
-		pending = useRef(Promise.resolve());
 	const id = session?.sessionId;
+	const label = timer?.exerciseName ?? '';
+
+	const armedDueRef = useRef(0);
+	const wasSyncedRef = useRef(false);
+
+	const refreshStatus = useCallback(async () => {
+		if (!native) return;
+		try {
+			setNativeStatus(await IronLogTimer.getStatus());
+		} catch {
+			// Ignore status check failures on unsupported devices.
+		}
+	}, [native]);
+
 	useEffect(() => {
-		const read = () => pair(token());
-		window.addEventListener('hashchange', read);
-		window.addEventListener('storage', read);
-		return () => {
-			window.removeEventListener('hashchange', read);
-			window.removeEventListener('storage', read);
+		const showSheet = () => {
+			open(true);
+			void refreshStatus();
 		};
-	}, []);
+		window.addEventListener('ironlog:rest-alerts', showSheet);
+		return () => window.removeEventListener('ironlog:rest-alerts', showSheet);
+	}, [refreshStatus]);
+
+	useEffect(() => {
+		if (!native) return;
+		void refreshStatus();
+		const onVisibility = () => {
+			if (!document.hidden) void refreshStatus();
+		};
+		document.addEventListener('visibilitychange', onVisibility);
+		return () => document.removeEventListener('visibilitychange', onVisibility);
+	}, [native, refreshStatus]);
+
 	const loaded = session !== undefined;
 	useEffect(() => {
-		if (!key || !loaded) {
-			connected.current = 0;
+		if (!native || !loaded) {
+			armedDueRef.current = 0;
 			return;
 		}
 		let active = true;
-		const marker = storage + ':workout';
-		if (id) localStorage.setItem(marker, key);
-		const stop = !id && localStorage.getItem(marker) === key;
-		status('Connecting…');
-		pending.current = pending.current.then(async () => {
-			if (!active) return;
-			try {
-				await command(key, stop ? -1 : due, muted);
-				if (!active) return;
-				connected.current = due;
-				if (stop) {
-					localStorage.removeItem(storage);
-					localStorage.removeItem(marker);
-					pair('');
-					status('');
-				} else status('Android timer linked');
-			} catch {
-				if (active) {
-					connected.current = 0;
-					status('Timer offline · reconnect');
-				}
-			}
-		});
+		if (due > 0 && id) {
+			wasSyncedRef.current = true;
+			void IronLogTimer.syncTimer({ due, muted, label, showOverlay: bubbleEnabled })
+				.then((res) => {
+					if (!active) return;
+					armedDueRef.current = res.armed && !muted ? due : 0;
+					void refreshStatus();
+				})
+				.catch(() => {
+					if (active) armedDueRef.current = 0;
+				});
+		} else if (wasSyncedRef.current) {
+			wasSyncedRef.current = false;
+			armedDueRef.current = 0;
+			void IronLogTimer.stopTimer()
+				.then(() => {
+					if (active) void refreshStatus();
+				})
+				.catch(() => {
+					// Ignore stop failures.
+				});
+		}
 		return () => {
 			active = false;
 		};
-	}, [key, due, muted, id, tries, loaded]);
+	}, [native, loaded, due, muted, id, label, bubbleEnabled, refreshStatus]);
+
 	useEffect(() => {
 		if (!due || !id || timer?.alerted) return;
 		async function fire() {
@@ -109,8 +131,9 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 				await db.activeSession.update('current', { 'restTimer.alerted': true });
 				return true;
 			});
-			if (!claimed || muted || Date.now() - due > 120000 || connected.current === due) return;
+			if (!claimed || muted || Date.now() - due > 120000 || armedDueRef.current === due) return;
 			if (
+				!native &&
 				document.hidden &&
 				web &&
 				'Notification' in window &&
@@ -142,81 +165,190 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 			clearTimeout(timeout);
 			document.removeEventListener('visibilitychange', check);
 		};
-	}, [due, began, sec, id, timer?.alerted, muted, web]);
-	if (!id && !key) return null;
+	}, [due, began, sec, id, timer?.alerted, muted, web, native]);
+
+	if (!id && !show) return null;
+
+	const nativeReady =
+		nativeStatus.readyChannel &&
+		nativeStatus.exactAlarms &&
+		(!bubbleEnabled || nativeStatus.overlay);
+
+	const pillLabel = native
+		? nativeReady
+			? 'Floating timer ready'
+			: 'Enable floating timer'
+		: web
+			? 'Rest alerts · browser'
+			: 'Rest alerts';
+
 	return (
 		<div className="alarm-status">
-			<button onClick={() => open(true)}>
-				{key ? state || 'Connect timer' : web ? 'Rest alerts · browser' : 'Rest alerts'}
-				{muted ? ' · muted' : ''} ↗
-			</button>
+			{id && (
+				<button onClick={() => { open(true); void refreshStatus(); }}>
+					{pillLabel}
+					{muted ? ' · muted' : ''} ↗
+				</button>
+			)}
 			{show && (
-				<Sheet title="Rest alerts" close={() => open(false)}>
+				<Sheet title="Floating timer & alerts" close={() => open(false)}>
 					<div className="log-edit">
-						<b>Android · screen off & floating timer</b>
-						<p>
-							Open IronLog Rest before training. Allow notifications, alarms and optionally display
-							over other apps. Start there and allow Chrome to connect to this phone. Your workout
-							stays in Chrome.
-						</p>
-						{key && (
-							<button className="secondary" onClick={() => retry((t) => t + 1)}>
-								Reconnect Android timer
-							</button>
+						{native ? (
+							<>
+								<b>Built-in Android floating timer</b>
+								<p>
+									Allow notifications, alarms, and Display over other apps so your countdown floats
+									over other apps and alerts reliably when your phone locks. Tap the bubble anytime
+									to return to IronLog.
+								</p>
+								<button
+									className="secondary"
+									onClick={async () => {
+										try {
+											setNativeStatus(await IronLogTimer.requestNotifications());
+										} catch {
+											say('Open Android app settings to allow notifications.');
+										}
+									}}
+								>
+									{nativeStatus.notifications ? '✓ Notifications allowed' : 'Allow notifications'}
+								</button>
+								{nativeStatus.notifications && (
+									<button
+										className="secondary"
+										onClick={async () => {
+											try {
+												setNativeStatus(await IronLogTimer.openReadyChannelSettings());
+											} catch {
+												say('Could not open notification sound settings.');
+											}
+										}}
+									>
+										{nativeStatus.readyChannel
+											? '✓ Rest complete sound settings'
+											: 'Enable Rest complete alerts'}
+									</button>
+								)}
+								<button
+									className="secondary"
+									onClick={async () => {
+										try {
+											setNativeStatus(await IronLogTimer.openExactAlarmSettings());
+										} catch {
+											say('Open Android app settings to allow Alarms & reminders.');
+										}
+									}}
+								>
+									{nativeStatus.exactAlarms ? '✓ Alarms & reminders allowed' : 'Allow alarms & reminders'}
+								</button>
+								<button
+									className="secondary"
+									onClick={async () => {
+										try {
+											setNativeStatus(await IronLogTimer.openOverlaySettings());
+										} catch {
+											say('Open Android app settings to allow Display over other apps.');
+										}
+									}}
+								>
+									{nativeStatus.overlay
+										? '✓ Floating bubble enabled'
+										: 'Allow floating bubble (Display over other apps)'}
+								</button>
+								<label className="log-option">
+									<input
+										type="checkbox"
+										checked={bubbleEnabled}
+										onChange={(e) => {
+											const next = e.target.checked;
+											localStorage.setItem(bubblePrefKey, next ? '1' : '0');
+											setBubbleEnabled(next);
+										}}
+									/>
+									Show floating bubble over other apps
+								</label>
+								<button
+									className="cta"
+									onClick={async () => {
+										try {
+											const res = await IronLogTimer.testTimer({ seconds: 15 });
+											if (res.armed || res.overlayShown) {
+												say(
+													res.overlayShown
+														? '15s test started. Switch apps or lock your screen.'
+														: '15s alarm set. Allow Display over other apps to show the bubble.'
+												);
+											} else {
+												say('Allow notifications and alarms above first.');
+											}
+											void refreshStatus();
+										} catch {
+											say('Could not start test timer.');
+										}
+									}}
+								>
+									Test floating timer (15s)
+								</button>
+								<button
+									className="link"
+									onClick={async () => {
+										try {
+											await IronLogTimer.stopTimer();
+											say('Floating timer stopped.');
+											void refreshStatus();
+										} catch {
+											say('Could not stop floating timer.');
+										}
+									}}
+								>
+									Stop floating timer
+								</button>
+							</>
+						) : (
+							<>
+								<b>Android app (built-in floating timer)</b>
+								<p>
+									Install the single IronLog Android app for a built-in draggable countdown bubble
+									over other apps and reliable lock-screen alarms — no separate companion app
+									needed.
+								</p>
+								<a className="secondary" href={ANDROID_APK_URL} target="_blank" rel="noreferrer">
+									Download IronLog APK (Android)
+								</a>
+								<b>Browser alerts</b>
+								<p>
+									Chrome can delay alerts when the phone locks. Wake Off lets the screen sleep.
+								</p>
+								<button
+									className="secondary"
+									onClick={async () => {
+										if (
+											!web &&
+											(!('Notification' in window) ||
+												(await Notification.requestPermission()) !== 'granted')
+										) {
+											say('Allow site notifications in browser settings.');
+											return;
+										}
+										localStorage.setItem(webAlertsKey, web ? '0' : '1');
+										setWeb(!web);
+										say('');
+									}}
+								>
+									{web ? 'Disable browser alerts' : 'Enable browser alerts'}
+								</button>
+								<button
+									className="link"
+									onClick={() => {
+										unlockAudio();
+										playRestCompleteChime();
+										vibrateRestComplete();
+									}}
+								>
+									Test browser sound
+								</button>
+							</>
 						)}
-						<p>{state}</p>
-						{key && (
-							<button
-								className="link"
-								onClick={async () => {
-									try {
-										await command(key, -1, true);
-									} catch {
-										say('If the bubble remains, tap Stop timer in IronLog Rest.');
-									}
-									connected.current = 0;
-									localStorage.removeItem(storage);
-									localStorage.removeItem(storage + ':workout');
-									pair('');
-									status('');
-								}}
-							>
-								Disconnect Android timer
-							</button>
-						)}
-						<b>Browser alerts</b>
-						<p>
-							Chrome can delay alerts when the phone locks. Android takes over when linked. Wake Off
-							lets the screen sleep.
-						</p>
-						<button
-							className="secondary"
-							onClick={async () => {
-								if (
-									!web &&
-									(!('Notification' in window) ||
-										(await Notification.requestPermission()) !== 'granted')
-								) {
-									say('Allow site notifications in browser settings.');
-									return;
-								}
-								localStorage.setItem(enabled, web ? '0' : '1');
-								setWeb(!web);
-								say('');
-							}}
-						>
-							{web ? 'Disable browser alerts' : 'Enable browser alerts'}
-						</button>
-						<button
-							className="link"
-							onClick={() => {
-								unlockAudio();
-								playRestCompleteChime();
-								vibrateRestComplete();
-							}}
-						>
-							Test browser sound
-						</button>
 						<p role="status">{msg}</p>
 					</div>
 				</Sheet>

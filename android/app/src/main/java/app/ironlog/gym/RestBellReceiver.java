@@ -1,0 +1,169 @@
+package app.ironlog.gym;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+public class RestBellReceiver extends BroadcastReceiver {
+    static final String PREFS = "ironlog_rest";
+    static final String CHANNEL_RUNNING = "running";
+    static final String CHANNEL_READY = "ready";
+    static final int NOTIF_RUNNING = 1;
+    static final int NOTIF_READY = 2;
+
+    static void channels(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel running = new NotificationChannel(
+                CHANNEL_RUNNING,
+                "Workout rest timer",
+                NotificationManager.IMPORTANCE_LOW
+        );
+        nm.createNotificationChannel(running);
+
+        NotificationChannel ready = new NotificationChannel(
+                CHANNEL_READY,
+                "Rest complete",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        ready.enableVibration(true);
+        ready.setVibrationPattern(new long[]{0, 280, 140, 280});
+        nm.createNotificationChannel(ready);
+    }
+
+    static boolean notificationsAllowed(Context context) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            return nm.areNotificationsEnabled();
+        }
+        return true;
+    }
+
+    static boolean enabled(Context context) {
+        if (!notificationsAllowed(context)) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+        channels(context);
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return false;
+        NotificationChannel ready = nm.getNotificationChannel(CHANNEL_READY);
+        return ready != null && ready.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static boolean canScheduleExact(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    static PendingIntent alarmIntent(Context context, long at) {
+        Intent intent = new Intent(context, RestBellReceiver.class).putExtra("at", at);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, NOTIF_READY, intent, flags);
+    }
+
+    static Intent mainLaunchIntent(Context context) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+        );
+        return intent;
+    }
+
+    static PendingIntent openAppIntent(Context context) {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(context, 0, mainLaunchIntent(context), flags);
+    }
+
+    static void cancel(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        prefs.edit().remove("due").remove("label").apply();
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        if (am != null) {
+            am.cancel(alarmIntent(context, 0));
+        }
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.cancel(NOTIF_READY);
+        }
+    }
+
+    static boolean schedule(Context context, long at, boolean muted, String label) {
+        cancel(context);
+        if (muted || at <= System.currentTimeMillis()) return false;
+        if (!enabled(context) || !canScheduleExact(context)) return false;
+
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        if (am == null) return false;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        prefs.edit()
+                .putLong("due", at)
+                .putString("label", label == null ? "" : label)
+                .apply();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(context, at));
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, at, alarmIntent(context, at));
+            }
+            return true;
+        } catch (SecurityException ignored) {
+            prefs.edit().remove("due").remove("label").apply();
+            return false;
+        }
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        long at = intent.getLongExtra("at", 0);
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long savedDue = prefs.getLong("due", 0);
+        if (at <= 0 || savedDue != at || System.currentTimeMillis() - at > 120_000L) return;
+
+        String label = prefs.getString("label", "");
+        prefs.edit().remove("due").remove("label").apply();
+
+        channels(context);
+        RestOverlayService.onRestComplete(context);
+
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(context, CHANNEL_READY)
+                : new Notification.Builder(context);
+
+        String body = (label != null && !label.trim().isEmpty())
+                ? label.trim()
+                : "Ready for your next set";
+
+        builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("Rest complete")
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(openAppIntent(context));
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setTimeoutAfter(60_000L);
+        }
+
+        nm.notify(NOTIF_READY, builder.build());
+    }
+}

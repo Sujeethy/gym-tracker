@@ -7,3 +7,7 @@ dist
 graphify-out/
 test-results/
 playwright-report/
+*.apk
+*.jks
+*.keystore
+*.p12

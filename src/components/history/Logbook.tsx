@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { compareSets, dateLabel, splitKey, type HistoryData } from '../../lib/logbook';
 import { dayKey } from '../../lib/training';
 import { useProfile } from '../../hooks/useAthlete';
+import { isNativeAndroid, shareNativeFile } from '../../lib/nativeTimer';
 import EditWorkout from './EditWorkout';
 import type { WorkoutSession } from '../../types/domain';
 import type { Row } from 'write-excel-file/browser';
@@ -148,7 +149,17 @@ export default function Logbook({
 								])
 							),
 						];
-			await write(sheets).toFile('IronLog-' + mode + '-' + dayKey(new Date()) + '.xlsx');
+			const filename = 'IronLog-' + mode + '-' + dayKey(new Date()) + '.xlsx';
+			if (isNativeAndroid()) {
+				const blob = await write(sheets).toBlob();
+				await shareNativeFile(
+					blob,
+					filename,
+					'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+				);
+			} else {
+				await write(sheets).toFile(filename);
+			}
 			say('Workbook prepared · ' + mode);
 		} catch {
 			say('Could not create the workbook. Retry after reloading.');

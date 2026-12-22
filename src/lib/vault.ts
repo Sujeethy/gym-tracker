@@ -1,5 +1,6 @@
 import { updateProfile } from '../hooks/useAthlete';
 import { db, LOCAL_USER_ID } from './db';
+import { isNativeAndroid, shareNativeFile } from './nativeTimer';
 import type { Snapshot } from './restore';
 const bytes = new TextEncoder();
 async function passwordKey(pass: string, salt: Uint8Array<ArrayBuffer>) {
@@ -46,6 +47,10 @@ export async function unseal(json: string, password: string) {
 	);
 }
 export function saveFile(text: string, name: string, mime = 'application/json') {
+	if (isNativeAndroid()) {
+		void shareNativeFile(new Blob([text], { type: mime }), name, mime);
+		return;
+	}
 	const link = document.createElement('a');
 	link.href = URL.createObjectURL(new Blob([text], { type: mime }));
 	link.download = name;
