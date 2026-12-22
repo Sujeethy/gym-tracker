@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-const base = env?.GITHUB_ACTIONS ? '/gym-tracker/' : '/';
+const base = env?.GITHUB_ACTIONS && !env?.CAPACITOR_BUILD ? '/gym-tracker/' : '/';
 
 export default defineConfig({
 	base,

@@ -15,6 +15,7 @@ import {
 	serializeSplitsForExport,
 	type SplitExportPayload,
 } from '../../lib/splitTransfer';
+import { saveFile } from '../../lib/vault';
 import type { Split, SplitExercise } from '../../types/domain';
 
 interface SplitTransferModalProps {
@@ -55,15 +56,7 @@ export function SplitTransferModal({
 	}
 
 	function handleDownload() {
-		const blob = new Blob([exportedJson], { type: 'application/json' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `ironlog-splits-${new Date().toISOString().slice(0, 10)}.json`;
-		document.body.appendChild(a);
-		a.click();
-		a.remove();
-		URL.revokeObjectURL(url);
+		saveFile(exportedJson, `ironlog-splits-${new Date().toISOString().slice(0, 10)}.json`);
 	}
 
 	function handleValidate(text: string) {

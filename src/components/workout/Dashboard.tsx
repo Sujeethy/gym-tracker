@@ -557,6 +557,13 @@ export function Dashboard({
 							<CalendarDays size={17} />
 							Training calendar
 						</button>
+						<button
+							className="tool"
+							onClick={() => window.dispatchEvent(new Event('ironlog:rest-alerts'))}
+						>
+							<Timer size={17} />
+							Floating timer &amp; alerts
+						</button>
 						<PlateTool />
 						<button className="tool" onClick={review}>
 							<Sparkles size={17} />
