@@ -1,6 +1,8 @@
 import { db, LOCAL_USER_ID, setMeta } from './db';
 import { isSupabaseConfigured, supabase } from './supabase';
 import type {
+	ActiveWorkoutDraftRow,
+	ActiveWorkoutSession,
 	CheckIn,
 	Split,
 	SplitExercise,
@@ -24,7 +26,78 @@ const TABLE_PRIORITY: Record<SyncTable, number> = {
 	workout_sessions: 2,
 	workout_sets: 3,
 	check_ins: 4,
+	active_workout_drafts: 5,
 };
+
+const lastPulledDraftSig = new Map<string, string>();
+
+export function isValidCloudDraft(raw: unknown): raw is ActiveWorkoutSession {
+	if (!raw || typeof raw !== 'object') return false;
+	const d = raw as Record<string, unknown>;
+	return (
+		typeof d.sessionId === 'string' &&
+		d.sessionId.length > 0 &&
+		typeof d.splitName === 'string' &&
+		typeof d.startedAt === 'string' &&
+		Array.isArray(d.exercises) &&
+		Boolean(d.restTimer && typeof d.restTimer === 'object')
+	);
+}
+
+export function draftSyncSignature(draft: ActiveWorkoutSession): {
+	fullSig: string;
+	majorSig: string;
+} {
+	const fullSig = JSON.stringify({
+		sessionId: draft.sessionId,
+		pausedAt: draft.pausedAt ?? null,
+		pausedMs: draft.pausedMs ?? 0,
+		pairs: draft.pairs ?? null,
+		shortened: !!draft.shortened,
+		splitId: draft.splitId,
+		splitName: draft.splitName,
+		startedAt: draft.startedAt,
+		exercises: draft.exercises,
+	});
+	const majorSig = JSON.stringify({
+		sessionId: draft.sessionId,
+		pausedAt: draft.pausedAt ?? null,
+		shortened: !!draft.shortened,
+		pairs: draft.pairs ?? null,
+		exercises: draft.exercises.map((ex) => ({
+			id: ex.id,
+			name: ex.exerciseName,
+			swappedFor: ex.swappedFor,
+			swapReason: ex.swapReason,
+			setCount: ex.sets.length,
+			doneSets: ex.sets.filter((s) => s.completed).map((s) => s.id),
+			warmupCount: (ex.warmups ?? []).length,
+			doneWarmups: (ex.warmups ?? []).filter((w) => w.completed).map((w) => w.id),
+		})),
+	});
+	return { fullSig, majorSig };
+}
+
+export function draftSyncPayload(
+	userId: string,
+	draft: ActiveWorkoutSession
+): Record<string, unknown> {
+	return {
+		id: userId,
+		user_id: userId,
+		session_id: draft.sessionId,
+		draft,
+		updated_at: new Date().toISOString(),
+	};
+}
+
+export function wasDraftPulledUnchanged(userId: string, fullSig: string): boolean {
+	return lastPulledDraftSig.get(userId) === fullSig;
+}
+
+export function clearPulledDraftSig(userId: string): void {
+	lastPulledDraftSig.delete(userId);
+}
 
 export function isPausedOrNetworkError(err: unknown): boolean {
 	if (!navigator.onLine) return true;
@@ -197,9 +270,15 @@ async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<Fl
 			}
 			syncedCount += 1;
 		} catch (err) {
+			const code = (err as { code?: string })?.code ?? '';
+			if (item.table === 'active_workout_drafts' && (code === '42P01' || code === 'PGRST205')) {
+				if (item.seq !== undefined) {
+					await db.syncQueue.delete(item.seq);
+				}
+				continue;
+			}
 			const msg =
-				item.table === 'check_ins' &&
-				['42P01', 'PGRST205'].includes((err as { code?: string })?.code ?? '')
+				item.table === 'check_ins' && ['42P01', 'PGRST205'].includes(code)
 					? 'Check-ins saved locally. Run supabase/upgrade.sql to enable cloud sync.'
 					: formatSyncError(err);
 			if (item.seq !== undefined) {
@@ -253,7 +332,7 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 				if (data.length < 500) return rows;
 			}
 		}
-		const [splits, exercises, sessions, sets, checks] = await Promise.all([
+		const [splits, exercises, sessions, sets, checks, cloudDrafts] = await Promise.all([
 			pages<Split>('splits'),
 			pages<SplitExercise>('split_exercises'),
 			pages<WorkoutSession>('workout_sessions', 'started_at'),
@@ -263,11 +342,23 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 				if (error.code === 'PGRST205' || error.code === '42P01') return [];
 				throw error;
 			}),
+			pages<ActiveWorkoutDraftRow>('active_workout_drafts').catch((error) => {
+				if (error.code === 'PGRST205' || error.code === '42P01') return [];
+				throw error;
+			}),
 		]);
 
 		await db.transaction(
 			'rw',
-			[db.splits, db.splitExercises, db.workoutSessions, db.workoutSets, db.checkIns, db.syncQueue],
+			[
+				db.splits,
+				db.splitExercises,
+				db.workoutSessions,
+				db.workoutSets,
+				db.checkIns,
+				db.activeSession,
+				db.syncQueue,
+			],
 			async () => {
 				for (const item of await db.syncQueue.toArray())
 					pendingIds.add(item.table + ':' + item.recordId);
@@ -294,6 +385,21 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 				const remoteSets = sets.filter((row) => !pendingIds.has(`workout_sets:${row.id}`));
 				if (remoteSets.length > 0) {
 					await db.workoutSets.bulkPut(remoteSets);
+				}
+
+				const cloudRow = cloudDrafts[0];
+				const cloudDraft = cloudRow?.draft;
+				if (
+					cloudDraft &&
+					isValidCloudDraft(cloudDraft) &&
+					!pendingIds.has(`active_workout_drafts:${userId}`) &&
+					!(await db.activeSession.get('current')) &&
+					!(await db.workoutSessions.get(cloudDraft.sessionId)) &&
+					!remoteSessions.some((s) => s.id === cloudDraft.sessionId)
+				) {
+					const restored: ActiveWorkoutSession = { ...cloudDraft, id: 'current', userId };
+					await db.activeSession.put(restored);
+					lastPulledDraftSig.set(userId, draftSyncSignature(restored).fullSig);
 				}
 			}
 		);

@@ -10,6 +10,8 @@ Use **Copy previous** or **Copy first** to fill the next row. The minus shortcut
 
 **Edit workout** appears in the recap. **History & AI → Previous sessions** shows one split across dates, including variations under the planned lift. Tap a date to edit, add or remove sets and update notes. On local accounts use Recovery → Version history to restore a previous set list and notes. The Excel panel exports selected program days or dated logbook rows from this device. Notes are included. Keep workbooks private. They are reports, not restore files.
 
+During an active workout, every change saves immediately to IndexedDB on the device. Signed-in Supabase users who run `supabase/upgrade.sql` also get event-driven cloud draft auto-sync (`active_workout_drafts`, one row per user, cleared on finish or discard) so in-progress workouts survive reinstalls or device switches. Use **Cancel** in the workout header or **Stop & discard without saving** inside **Finish** to exit without saving.
+
 ## Android app (single APK with built-in floating timer)
 
 IronLog ships as a single unified Android APK built with Capacitor from this same codebase (wrapping the web app and adding native floating countdown overlay, exact lock-screen rest alarms, and Android share-sheet file exports). No separate companion app or local pairing is required.

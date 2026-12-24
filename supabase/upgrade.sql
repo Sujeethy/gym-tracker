@@ -20,6 +20,22 @@ drop policy if exists ironlog_check_in_owner on public.check_ins;
 create policy ironlog_check_in_owner on public.check_ins for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+create table if not exists public.active_workout_drafts (
+  id uuid primary key references auth.users (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  session_id uuid not null,
+  draft jsonb not null,
+  updated_at timestamptz not null default now(),
+  check (id = user_id)
+);
+alter table public.active_workout_drafts enable row level security;
+revoke all on public.active_workout_drafts from public, anon, authenticated;
+grant select, insert, update, delete on public.active_workout_drafts to authenticated;
+drop policy if exists ironlog_active_draft_owner on public.active_workout_drafts;
+create policy ironlog_active_draft_owner on public.active_workout_drafts for all to authenticated
+  using (user_id = auth.uid() and id = auth.uid())
+  with check (user_id = auth.uid() and id = auth.uid());
+
 -- Only the server selects the owner. No arbitrary SQL or free-text notes.
 create or replace function public.ironlog_review(owner_id uuid, days integer default 28)
 returns jsonb language sql stable security invoker set search_path = '' as $$

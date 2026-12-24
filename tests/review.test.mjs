@@ -30,10 +30,13 @@ it('upgrades an existing PostgreSQL log twice and isolates review data', async (
 	expect(await pg.query('select * from workout_sets order by id')).toEqual(original);
 	for (const user of [owner, other])
 		await pg.exec(
-			`insert into check_ins(id,user_id,day,kg) values ('${user}:'||current_date,'${user}',current_date,80)`
+			`insert into check_ins(id,user_id,day,kg) values ('${user}:'||current_date,'${user}',current_date,80);
+			 insert into active_workout_drafts(id,user_id,session_id,draft) values ('${user}','${user}','${id}','{"sessionId":"${id}"}'::jsonb);`
 		);
 	await pg.exec('set role authenticated');
 	expect((await pg.query('select * from check_ins')).rows).toHaveLength(1);
+	expect((await pg.query('select * from active_workout_drafts')).rows).toHaveLength(1);
+	expect((await pg.query('select user_id from active_workout_drafts')).rows[0].user_id).toBe(owner);
 	await expect(pg.query(`select ironlog_review('${other}',28)`)).rejects.toThrow(
 		/permission denied/
 	);

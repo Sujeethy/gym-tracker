@@ -9,6 +9,7 @@ const HistoryAiScreen = lazy(async () => ({
 import { ProgressScreen } from './components/progress/ProgressScreen';
 import { SplitsScreen } from './components/splits/SplitsScreen';
 import { WorkoutScreen } from './components/workout/WorkoutScreen';
+import { useActiveDraftSync } from './hooks/useActiveDraftSync';
 import { useAuth } from './hooks/useAuth';
 import { useSyncStatus } from './hooks/useSyncStatus';
 import { useWakeLock } from './hooks/useWakeLock';
@@ -33,6 +34,7 @@ export function App() {
 	const [hasRestBar, setHasRestBar] = useState(false);
 
 	const wakeLock = useWakeLock(hasActiveWorkout);
+	useActiveDraftSync(auth.userId, auth.isLocalOnly, () => void syncNow({ pull: false }));
 
 	if (auth.loading) {
 		return (

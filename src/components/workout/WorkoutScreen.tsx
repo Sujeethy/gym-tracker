@@ -7,7 +7,7 @@ import { lazy, Suspense, useMemo, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
-import { db } from '../../lib/db';
+import { db, LOCAL_USER_ID } from '../../lib/db';
 import { personalBest } from '../../lib/planner';
 const EditWorkout = lazy(() => import('../history/EditWorkout'));
 import { Dashboard } from './Dashboard';
@@ -754,6 +754,12 @@ export function WorkoutScreen({
 				for (const ws of setRecords) {
 					await enqueueMutation('upsert', 'workout_sets', ws.id, { ...ws });
 				}
+				if (userId !== LOCAL_USER_ID) {
+					await enqueueMutation('delete', 'active_workout_drafts', userId, {
+						id: userId,
+						user_id: userId,
+					});
+				}
 				await db.activeSession.delete('current');
 			}
 		);
@@ -769,6 +775,13 @@ export function WorkoutScreen({
 	async function handleDiscardWorkout() {
 		setConfirmDiscard(null);
 		if (!confirmDiscard || !(await replace(confirmDiscard, null))) return;
+		if (userId !== LOCAL_USER_ID) {
+			await enqueueMutation('delete', 'active_workout_drafts', userId, {
+				id: userId,
+				user_id: userId,
+			});
+			onTriggerSync();
+		}
 		setFocus(null);
 		remember(null);
 		notify('');
@@ -884,10 +897,11 @@ export function WorkoutScreen({
 					<button
 						type="button"
 						onClick={() => setConfirmDiscard(activeSession)}
-						className="w-10 h-10 rounded-xl bg-zinc-800 hover:bg-red-500/20 text-zinc-400 hover:text-red-300 flex items-center justify-center transition"
+						className="h-10 px-3 rounded-xl bg-zinc-800 hover:bg-red-500/20 text-zinc-300 hover:text-red-300 text-xs font-semibold inline-flex items-center gap-1.5 transition"
 						aria-label="Discard workout"
 					>
-						<Trash2 className="w-4 h-4" />
+						<Trash2 className="w-3.5 h-3.5" />
+						Cancel
 					</button>
 					<button
 						type="button"
@@ -1172,13 +1186,17 @@ export function WorkoutScreen({
 					records={records.map((ex) => ex.exerciseName + ' · ' + personalBest(ex, past(ex)))}
 					onClose={() => setShowSummary(undefined)}
 					onConfirmFinish={handleFinishWorkout}
+					onDiscard={() => {
+						setShowSummary(undefined);
+						setConfirmDiscard(activeSession);
+					}}
 				/>
 			)}
 
 			<ConfirmDialog
 				open={confirmDiscard?.sessionId === activeSession.sessionId}
 				title="Discard active workout?"
-				description="All unsaved sets logged in this active session will be permanently removed."
+				description="All sets logged in this active session will be permanently removed without saving locally or in the cloud."
 				confirmLabel="Discard Workout"
 				cancelLabel="Keep Lifting"
 				onCancel={() => setConfirmDiscard(null)}

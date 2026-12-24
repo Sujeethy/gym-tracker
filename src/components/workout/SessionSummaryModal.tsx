@@ -1,6 +1,6 @@
 import { LOCAL_USER_ID } from '../../lib/db';
 import { useState } from 'react';
-import { CheckCircle2, Clock, Dumbbell, Flame, X } from 'lucide-react';
+import { CheckCircle2, Clock, Dumbbell, Flame, Trash2, X } from 'lucide-react';
 import { computeSessionSummary, formatHumanDuration } from '../../lib/restMath';
 import type { ActiveWorkoutSession } from '../../types/domain';
 
@@ -9,6 +9,7 @@ interface SessionSummaryModalProps {
 	session: ActiveWorkoutSession;
 	onClose: () => void;
 	onConfirmFinish: (sessionNote: string) => Promise<void>;
+	onDiscard?: () => void;
 }
 
 export function SessionSummaryModal({
@@ -16,6 +17,7 @@ export function SessionSummaryModal({
 	session,
 	onClose,
 	onConfirmFinish,
+	onDiscard,
 }: SessionSummaryModalProps) {
 	const [sessionNote, setSessionNote] = useState('');
 	const [error, setError] = useState(false);
@@ -145,6 +147,17 @@ export function SessionSummaryModal({
 						{saving ? 'Saving…' : session.userId === LOCAL_USER_ID ? 'Save workout' : 'Save & Sync'}
 					</button>
 				</div>
+				{onDiscard && (
+					<button
+						type="button"
+						disabled={saving}
+						onClick={onDiscard}
+						className="w-full h-10 rounded-xl text-red-400 hover:bg-red-500/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-40"
+					>
+						<Trash2 className="w-3.5 h-3.5" />
+						Stop &amp; discard without saving
+					</button>
+				)}
 				{error && (
 					<p role="alert">
 						Could not save. Your draft was retained. Check available space and try again.

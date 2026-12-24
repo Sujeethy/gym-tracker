@@ -129,8 +129,21 @@ export interface CheckIn {
 	sleep_hours: number | null;
 }
 
+export interface ActiveWorkoutDraftRow {
+	id: string;
+	user_id: string;
+	session_id: string;
+	draft: ActiveWorkoutSession;
+	updated_at: string;
+}
+
 export type SyncTable =
-	'check_ins' | 'splits' | 'split_exercises' | 'workout_sessions' | 'workout_sets';
+	| 'check_ins'
+	| 'splits'
+	| 'split_exercises'
+	| 'workout_sessions'
+	| 'workout_sets'
+	| 'active_workout_drafts';
 export type SyncOp = 'upsert' | 'delete';
 
 export interface SyncQueueItem {
