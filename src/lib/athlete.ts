@@ -113,7 +113,17 @@ export const profileSchema = z.object({
 	effect: text.optional(),
 	setups: z.record(setup).optional(),
 	measurements: z.record(z.record(n)).optional(),
-	diary: z.record(z.object({ energy: n, soreness: n, motivation: n, note: text })).optional(),
+	diary: z
+		.record(
+			z.object({
+				energy: n,
+				soreness: n,
+				motivation: n,
+				joints: n.optional(),
+				note: text,
+			})
+		)
+		.optional(),
 	block: z
 		.object({
 			start: text.date(),
@@ -122,7 +132,39 @@ export const profileSchema = z.object({
 			lift: text,
 			notes: text,
 			light: flag,
+			type: z.enum(['hypertrophy', 'strength', 'cut']).optional(),
+			deloadWeek: n.int().min(1).max(8).optional(),
 		})
+		.optional(),
+	deloadUntil: text.date().optional(),
+	nutritionCoach: z
+		.object({
+			phase: z.enum(['lean_bulk', 'aggressive_bulk', 'maintain', 'cut']),
+			targetRatePct: z.number().finite().min(-1.5).max(1.0).optional(),
+			lastCheckInDay: text.date().optional(),
+			customFoods: z
+				.array(
+					z.object({
+						id: text,
+						name: text.trim().min(1).max(100),
+						serving: text.trim().min(1).max(60),
+						kcal: n,
+						protein: n,
+						carbs: n,
+						fat: n,
+					})
+				)
+				.optional(),
+		})
+		.optional(),
+	stimulusLog: z
+		.record(
+			z.object({
+				pump: n.min(1).max(3),
+				joints: n.min(1).max(3),
+				day: text.date(),
+			})
+		)
 		.optional(),
 	breaks: text.array().optional(),
 	targets: z.record(n).optional(),
@@ -131,6 +173,22 @@ export const profileSchema = z.object({
 	perfect: text.array().optional(),
 });
 export type Profile = z.infer<typeof profileSchema>;
+
+export function parseProfileSafe(raw: unknown): Profile {
+	const full = profileSchema.safeParse(raw);
+	if (full.success) return full.data;
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+	const source = raw as Record<string, unknown>;
+	const shape = profileSchema.shape as Record<string, z.ZodTypeAny>;
+	const salvaged: Record<string, unknown> = {};
+	for (const [key, validator] of Object.entries(shape)) {
+		if (!(key in source)) continue;
+		const parsed = validator.safeParse(source[key]);
+		if (parsed.success) salvaged[key] = parsed.data;
+	}
+	const checked = profileSchema.safeParse(salvaged);
+	return checked.success ? checked.data : {};
+}
 export const profileKey = (uid: string) => 'athlete:' + uid;
 export const norm = (s: string) => s.trim().toLowerCase();
 export const equipmentKey = (p: Profile, name: string, gym = p.gym || 'Home gym') =>

@@ -7,9 +7,10 @@ import { dayKey } from '../../lib/training';
 import { gear, mapping, taper, group, type Muscle } from '../../lib/athlete';
 import { scheduleKey, type Schedule } from '../../lib/planner';
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
-import { Body, colors } from './Body';
 import { Share } from './Rewards';
 import { muscleReport } from '../../lib/muscleReport';
+import { computeMesocycleState, computeReadiness } from '../../lib/coachingEngine';
+import { appConfirm } from '../common/DialogHost';
 
 function Radar({ values, progress }: { values: number[]; progress: boolean }) {
 	const point = (i: number, r: number) =>
@@ -124,8 +125,37 @@ export function Command({ data }: { data: AthleteData }) {
 	const lifts = days.flatMap((d) => d.lifts);
 	const chosen = report.rows.find((r) => r.name === muscle)!;
 	const trend = muscleReport(sessions, sets, p, end, 7).rows;
+	const readiness = useMemo(
+		() => computeReadiness(sessions, sets, data.checks, p, today),
+		[sessions, sets, data.checks, p, today]
+	);
+	const mesocycle = useMemo(
+		() => computeMesocycleState(p, today, readiness),
+		[p, today, readiness]
+	);
 	return (
 		<div className="lab">
+			<section className="surface space-y-2">
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Readiness</small>
+						<b>{readiness.score}/100</b>
+						<span>{readiness.tier}</span>
+					</div>
+					<div className="kpi-card">
+						<small>Mesocycle</small>
+						<b>W{mesocycle.week}/{mesocycle.totalWeeks}</b>
+						<span>
+							{mesocycle.isDeload ? 'Deload week' : `${mesocycle.targetRir} RIR target`}
+						</span>
+					</div>
+					<div className="kpi-card">
+						<small>ACWR Load</small>
+						<b>{readiness.acwr !== null ? `${readiness.acwr}×` : '—'}</b>
+						<span>{readiness.acuteSets} sets / 7d</span>
+					</div>
+				</div>
+			</section>
 			<section className="surface panorama">
 				<div className="line">
 					<h2>Project V-taper</h2>
@@ -199,11 +229,25 @@ export function Command({ data }: { data: AthleteData }) {
 					</button>
 				</div>
 			</section>
-			<section className="surface">
+			<section className="surface space-y-2.5">
 				<h2>Weekly review</h2>
-				{summary.map((t) => (
-					<p key={t}>{t}</p>
-				))}
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Records</small>
+						<b>{wins.length}</b>
+						<span>{days.flatMap((d) => d.work).length} sets logged</span>
+					</div>
+					<div className="kpi-card">
+						<small>Plan Gap</small>
+						<b>{behind.length ? `${behind[0].scheduled - behind[0].done}` : '0'}</b>
+						<span>{behind.length ? behind[0].name : 'on schedule'}</span>
+					</div>
+					<div className="kpi-card">
+						<small>Watchlist</small>
+						<b>{weak.length}</b>
+						<span>{weak.length ? weak.map((r) => r.name).join(', ') : 'no stalls'}</span>
+					</div>
+				</div>
 				{wins.slice(0, 3).map((w) => (
 					<p key={w.set.id}>
 						{w.set.exercise_name} · {w.detail}
@@ -233,9 +277,12 @@ export function Command({ data }: { data: AthleteData }) {
 										className="secondary"
 										onClick={async () => {
 											if (
-												!confirm(
-													'Schedule ' + d.split!.name + ' on rest day ' + v.day + ' this week only?'
-												)
+												!(await appConfirm({
+													title: 'Reschedule workout?',
+													description: `Move ${d.split!.name} to rest day ${v.day} for this week only?`,
+													confirmLabel: 'Reschedule',
+													destructive: false,
+												}))
 											)
 												return;
 											try {
@@ -267,56 +314,76 @@ export function Command({ data }: { data: AthleteData }) {
 				)}
 				{msg}
 			</section>
-			<section className="surface">
-				<h2>Training atlas</h2>
-				<div className="body-pair">
-					{[false, true].map((rear) => (
-						<Body
-							key={String(rear)}
-							rear={rear}
-							choose={pick}
-							selected={muscle}
-							paint={(m) => colors[report.rows.find((r) => r.name === m)!.status]}
-						/>
-					))}
+			<section className="surface space-y-2.5">
+				<div className="line">
+					<h2>Program analytics</h2>
+					<span className="text-xs text-zinc-400">
+						{muscle} · {chosen.status}
+					</span>
 				</div>
-				<h3>
-					{muscle} · {chosen.status}
-				</h3>
-				<p>
-					Trailing 56 days · {chosen.up} improving / {chosen.compared} comparable ·{' '}
-					{trend.find((r) => r.name === muscle)?.direct} direct sets in the last 7 days
-				</p>
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Comparable</small>
+						<b>
+							{chosen.up}/{chosen.compared}
+						</b>
+						<span>improving (56d)</span>
+					</div>
+					<div className="kpi-card">
+						<small>7d Direct</small>
+						<b>{trend.find((r) => r.name === muscle)?.direct ?? 0}</b>
+						<span>{muscle} sets</span>
+					</div>
+					<div className="kpi-card">
+						<small>Push / Pull</small>
+						<b>
+							{direct(['Chest', 'Upper chest', 'Front delts', 'Triceps'])} /{' '}
+							{direct(['Upper back', 'Lats', 'Rear delts', 'Biceps', 'Traps'])}
+						</b>
+						<span>direct sets (7d)</span>
+					</div>
+				</div>
 				<details open>
 					<summary>Exercise comparison · {muscle}</summary>
-					{chosen.lifts.map((l) => (
-						<p key={l.key}>
-							{l.name} ·{' '}
-							{l.delta === null
-								? 'Need comparable sets'
-								: l.delta.toFixed(1) +
-									'% ' +
-									(l.latest.weight_kg === l.previous?.weight_kg ? 'reps' : 'load')}{' '}
-							{l.flat ? '· stalled' : ''} · {l.sets.length} sessions ·{' '}
-							{
-								sets.filter(
-									(s) =>
-										group(p, s) === l.key &&
-										p.feedback?.[s.id] === 'Good stimulus' &&
-										dayKey(new Date(s.completed_at)) <= until
-								).length
-							}{' '}
-							positive ratings to date
-						</p>
-					))}
-					{!chosen.lifts.length && <p>No direct lifts in this window.</p>}
+					<div className="space-y-1.5 pt-2">
+						{chosen.lifts.map((l) => {
+							const suffix =
+								l.previous?.weight_kg === l.latest.weight_kg
+									? 'reps'
+									: l.previous?.reps === l.latest.reps
+										? 'load'
+										: 'e1RM';
+							const goodRatings = sets.filter(
+								(s) =>
+									group(p, s) === l.key &&
+									p.feedback?.[s.id] === 'Good stimulus' &&
+									dayKey(new Date(s.completed_at)) <= until
+							).length;
+							return (
+								<div
+									key={l.key}
+									className="rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
+								>
+									<div className="min-w-0">
+										<b className="text-zinc-100 block truncate">{l.name}</b>
+										<span className="text-[11px] text-zinc-500">
+											{l.sets.length} sessions · {goodRatings} positive ratings
+											{l.flat ? ' · stalled' : ''}
+										</span>
+									</div>
+									<span className="font-bold text-emerald-300 shrink-0">
+										{l.delta === null
+											? 'Need sets'
+											: `${l.delta > 0 ? '+' : ''}${l.delta.toFixed(1)}% ${suffix}`}
+									</span>
+								</div>
+							);
+						})}
+						{!chosen.lifts.length && <p>No direct lifts in this window.</p>}
+					</div>
 				</details>
-				<p>
-					Push {direct(['Chest', 'Upper chest', 'Front delts', 'Triceps'])} · Pull{' '}
-					{direct(['Upper back', 'Lats', 'Rear delts', 'Biceps', 'Traps'])} direct sets
-				</p>
 				<details>
-					<summary>Frequency & volume · all muscles</summary>
+					<summary>Frequency &amp; volume · all muscles</summary>
 					<p>
 						Monday through Sunday · filled cells show sets logged, outlined cells show scheduled
 						work. Plan uses your current split.
@@ -346,52 +413,89 @@ export function Command({ data }: { data: AthleteData }) {
 				</details>
 				<details>
 					<summary>Program audit</summary>
-					<p>
-						No direct work planned ·{' '}
-						{rows
-							.filter((r) => !r.target)
-							.map((r) => r.name)
-							.join(', ') || 'None'}
-					</p>
-					<p>
-						Unmapped ·{' '}
-						{Array.from(
-							new Set([
-								...report.unknown,
-								...lifts
-									.filter((e) => !mapping(e.name, gear(p, e.name).primary).length)
-									.map((e) => e.name),
-							])
-						).join(', ') || 'None'}
-					</p>
-					<p>
-						Multiple lifts for one primary muscle on the same day. Review overlap if time is short.
-					</p>
-					{days.flatMap((d) =>
-						rows.flatMap((r) => {
-							const list = d.lifts.filter(
-								(e) => mapping(e.name, gear(p, e.name).primary)[0] === r.name
-							);
-							return list.length > 1
-								? [
-										<p key={d.day + r.name}>
-											{d.day} · {r.name} · {list.map((e) => e.name).join(' / ')}
-										</p>,
-									]
-								: [];
-						})
-					)}
+					<div className="space-y-2 pt-2 text-xs">
+						<div className="rounded-lg bg-zinc-950 border border-zinc-800 p-2.5 space-y-1">
+							<b className="text-zinc-200 block">No direct work planned</b>
+							<div className="flex flex-wrap gap-1">
+								{rows.filter((r) => !r.target).length > 0 ? (
+									rows
+										.filter((r) => !r.target)
+										.map((r) => (
+											<span
+												key={r.name}
+												className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300"
+											>
+												{r.name}
+											</span>
+										))
+								) : (
+									<span className="text-zinc-500">None</span>
+								)}
+							</div>
+						</div>
+						<div className="rounded-lg bg-zinc-950 border border-zinc-800 p-2.5 space-y-1">
+							<b className="text-zinc-200 block">Unmapped exercises</b>
+							<span className="text-zinc-400">
+								{Array.from(
+									new Set([
+										...report.unknown,
+										...lifts
+											.filter((e) => !mapping(e.name, gear(p, e.name).primary).length)
+											.map((e) => e.name),
+									])
+								).join(', ') || 'None'}
+							</span>
+						</div>
+						{days.flatMap((d) =>
+							rows.flatMap((r) => {
+								const list = d.lifts.filter(
+									(e) => mapping(e.name, gear(p, e.name).primary)[0] === r.name
+								);
+								return list.length > 1
+									? [
+											<div
+												key={d.day + r.name}
+												className="rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-2 flex items-center justify-between gap-2"
+											>
+												<span className="text-zinc-400 shrink-0">{d.day}</span>
+												<b className="text-zinc-200 shrink-0">{r.name}</b>
+												<span className="text-zinc-400 truncate text-right">
+													{list.map((e) => e.name).join(' / ')}
+												</span>
+											</div>,
+										]
+									: [];
+							})
+						)}
+					</div>
 				</details>
 				<details>
 					<summary>Left vs right</summary>
 					<p>
 						Best reps at the same load, session, equipment and set type. Log both sides separately.
 					</p>
-					{sides.slice(0, 20).map((r, i) => (
-						<p key={i}>
-							{r.name} · {r.kg} kg · L {r.left} / R {r.right} · {Math.abs(r.left - r.right)} rep gap
-						</p>
-					))}
+					<div className="space-y-1.5 pt-2">
+						{sides.slice(0, 20).map((r, i) => (
+							<div
+								key={i}
+								className="rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
+							>
+								<div className="min-w-0">
+									<b className="text-zinc-100 block truncate">{r.name}</b>
+									<span className="text-[11px] text-zinc-500">
+										{r.kg} kg · L {r.left} / R {r.right}
+									</span>
+								</div>
+								<span
+									className={`font-bold shrink-0 ${
+										Math.abs(r.left - r.right) >= 2 ? 'text-amber-300' : 'text-emerald-300'
+									}`}
+								>
+									{Math.abs(r.left - r.right)} rep gap
+								</span>
+							</div>
+						))}
+					</div>
 				</details>
 			</section>
 			<Analysis data={data} until={until} />

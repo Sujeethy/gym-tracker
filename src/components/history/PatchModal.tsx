@@ -70,6 +70,7 @@ export function PatchModal({
 					</div>
 					<button
 						type="button"
+						data-modal-close="true"
 						onClick={onClose}
 						className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-300"
 						aria-label="Close patch modal"

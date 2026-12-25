@@ -1,8 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useProfile } from './hooks/useAthlete';
 import { Loader2 } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { AuthGate } from './components/layout/AuthGate';
+import { DialogHost } from './components/common/DialogHost';
+import { ScreenSkeleton } from './components/common/Skeleton';
+import { IronLogTimer, isNativeAndroid } from './lib/nativeTimer';
 const HistoryAiScreen = lazy(async () => ({
 	default: (await import('./components/history/HistoryAiScreen')).HistoryAiScreen,
 }));
@@ -20,6 +23,18 @@ const Athlete = lazy(async () => ({
 	default: (await import('./components/athlete/Athlete')).Athlete,
 }));
 
+const THEME_BG_HEX: Record<string, string> = {
+	Moonstone: '#0c0d11',
+	Obsidian: '#000000',
+	'Royal Ascension': '#0d0718',
+	Olympus: '#100e0a',
+	Crimson: '#120b0e',
+	Stealth: '#0b0b0b',
+	Glacier: '#09131e',
+	Ember: '#140c0a',
+	'Royal gold': '#110f0a',
+};
+
 export function App() {
 	const auth = useAuth();
 	const profile = useProfile(auth.userId ?? '');
@@ -35,6 +50,53 @@ export function App() {
 
 	const wakeLock = useWakeLock(hasActiveWorkout);
 	useActiveDraftSync(auth.userId, auth.isLocalOnly, () => void syncNow({ pull: false }));
+
+	useEffect(() => {
+		if (!isNativeAndroid()) return;
+		const hex = THEME_BG_HEX[profile.theme ?? 'Moonstone'] ?? '#0c0d11';
+		void IronLogTimer.setThemeColor({ hex }).catch(() => {});
+	}, [profile.theme]);
+
+	useEffect(() => {
+		const onBack = () => {
+			const appDialogCancel = document.querySelector<HTMLButtonElement>(
+				'[data-app-dialog="true"] [data-dialog-cancel="true"]'
+			);
+			if (appDialogCancel) {
+				appDialogCancel.click();
+				return;
+			}
+			const divModals = document.querySelectorAll<HTMLButtonElement>('[data-modal-close="true"]');
+			if (divModals.length > 0) {
+				divModals[divModals.length - 1].click();
+				return;
+			}
+			const openDialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+			if (openDialogs.length > 0) {
+				const topDialog = openDialogs[openDialogs.length - 1];
+				const closeBtn = topDialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+				if (closeBtn) {
+					closeBtn.click();
+					return;
+				}
+				const cancelEvent = new Event('cancel', { cancelable: true });
+				topDialog.dispatchEvent(cancelEvent);
+				return;
+			}
+			const subviewEvent = new CustomEvent('ironlog:back-subview', { cancelable: true });
+			window.dispatchEvent(subviewEvent);
+			if (subviewEvent.defaultPrevented) return;
+			if (activeTab !== 'workout') {
+				setActiveTab('workout');
+				return;
+			}
+			if (isNativeAndroid()) {
+				void IronLogTimer.minimizeApp().catch(() => {});
+			}
+		};
+		window.addEventListener('ironlog:android-back', onBack);
+		return () => window.removeEventListener('ironlog:android-back', onBack);
+	}, [activeTab]);
 
 	if (auth.loading) {
 		return (
@@ -72,11 +134,12 @@ export function App() {
 				toggle: wakeLock.toggle,
 			}}
 		>
+			<DialogHost />
 			<Suspense fallback={null}>
 				<RestAlerts key={auth.userId} uid={auth.userId} silent={!!profile.silent} />
 			</Suspense>
 			{activeTab === 'athlete' && (
-				<Suspense fallback={<p role="status">Loading athlete profile…</p>}>
+				<Suspense fallback={<ScreenSkeleton label="Loading athlete profile…" />}>
 					<Athlete key={auth.userId} uid={auth.userId} />
 				</Suspense>
 			)}
@@ -97,10 +160,15 @@ export function App() {
 				<SplitsScreen userId={auth.userId} onTriggerSync={() => void syncNow({ pull: false })} />
 			)}
 
-			{activeTab === 'progress' && <ProgressScreen userId={auth.userId} />}
+			{activeTab === 'progress' && (
+				<ProgressScreen
+					userId={auth.userId}
+					onTriggerSync={() => void syncNow({ pull: false })}
+				/>
+			)}
 
 			{activeTab === 'history' && (
-				<Suspense fallback={<p role="status">Opening history…</p>}>
+				<Suspense fallback={<ScreenSkeleton label="Opening history…" />}>
 					<HistoryAiScreen
 						auth={auth}
 						syncStatus={syncStatus}

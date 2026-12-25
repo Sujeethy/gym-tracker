@@ -1,6 +1,6 @@
 import type { WorkoutSession, WorkoutSet, Split, SplitExercise } from '../types/domain';
 import { dayKey } from './training';
-import { gear, profileKey, profileSchema } from './athlete';
+import { gear, parseProfileSafe, profileKey } from './athlete';
 import { db } from './db';
 import { enqueueMutation } from './sync';
 import { checkpoint } from './recovery';
@@ -79,7 +79,7 @@ export async function revise(
 			if (fresh.length && !restoring) {
 				const key = profileKey(session.user_id);
 				const raw = JSON.parse((await db.appMeta.get(key))?.value ?? '{}');
-				const profile = profileSchema.parse(raw);
+				const profile = parseProfileSafe(raw);
 				const gym =
 					prior.map((v) => profile.tags?.[v.id]?.gym).find(Boolean) || profile.gym || 'Home gym';
 				const tags = { ...profile.tags };

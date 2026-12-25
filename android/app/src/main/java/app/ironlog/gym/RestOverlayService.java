@@ -1,5 +1,6 @@
 package app.ironlog.gym;
 
+import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
@@ -22,14 +23,20 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.TextView;
 import java.util.Locale;
 
 public class RestOverlayService extends Service {
     private static final long AUTO_EXPIRY_MS = 2L * 60L * 60L * 1000L;
+    private static final long READY_AUTO_DISMISS_MS = 5L * 60L * 1000L;
 
     static volatile boolean running;
     private static volatile RestOverlayService activeInstance;
+    private static volatile long sDue;
+    private static volatile boolean sMuted;
+    private static volatile boolean sShowOverlay = true;
+    private static volatile String sLabel = "";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private long due;
@@ -40,6 +47,24 @@ public class RestOverlayService extends Service {
     private GradientDrawable bubbleBg;
     private WindowManager wm;
     private boolean screenRegistered;
+    private ValueAnimator snapAnimator;
+    private boolean readyDismissScheduled;
+
+    static long getCurrentDue() {
+        return sDue;
+    }
+
+    static String getCurrentLabel() {
+        return sLabel;
+    }
+
+    static boolean isCurrentMuted() {
+        return sMuted;
+    }
+
+    static boolean isCurrentShowOverlay() {
+        return sShowOverlay;
+    }
 
     private final Runnable expire = () -> {
         RestBellReceiver.cancel(this);
@@ -56,6 +81,11 @@ public class RestOverlayService extends Service {
 
             long left = due <= 0 ? 0 : (due - System.currentTimeMillis() + 999L) / 1000L;
             if (left > 0) {
+                if (readyDismissScheduled) {
+                    main.removeCallbacks(expire);
+                    main.postDelayed(expire, AUTO_EXPIRY_MS);
+                    readyDismissScheduled = false;
+                }
                 bubble.setText(String.format(Locale.US, "%d:%02d", left / 60L, left % 60L));
                 bubble.setTextColor(0xffd6c6ff);
                 if (bubbleBg != null) {
@@ -69,6 +99,11 @@ public class RestOverlayService extends Service {
                 if (bubbleBg != null) {
                     bubbleBg.setColor(0xf5261e12);
                     bubbleBg.setStroke(dp(1.5f), 0xfffbbf24);
+                }
+                if (!readyDismissScheduled) {
+                    readyDismissScheduled = true;
+                    main.removeCallbacks(expire);
+                    main.postDelayed(expire, READY_AUTO_DISMISS_MS);
                 }
             }
         }
@@ -100,12 +135,26 @@ public class RestOverlayService extends Service {
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(context, RestBellReceiver.CHANNEL_RUNNING)
                     : new Notification.Builder(context);
-            builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            builder.setSmallIcon(R.drawable.ic_stat_ironlog)
                     .setContentTitle("IronLog · Rest complete")
                     .setContentText("Tap to return to your workout")
                     .setOnlyAlertOnce(true)
                     .setOngoing(true)
-                    .setContentIntent(RestBellReceiver.openAppIntent(context));
+                    .setContentIntent(RestBellReceiver.openAppIntent(context))
+                    .addAction(
+                            new Notification.Action.Builder(
+                                    0,
+                                    "+30s",
+                                    RestBellReceiver.actionIntent(context, RestBellReceiver.ACTION_ADD_30S, 101)
+                            ).build()
+                    )
+                    .addAction(
+                            new Notification.Action.Builder(
+                                    0,
+                                    "Skip",
+                                    RestBellReceiver.actionIntent(context, RestBellReceiver.ACTION_SKIP_REST, 102)
+                            ).build()
+                    );
             nm.notify(RestBellReceiver.NOTIF_RUNNING, builder.build());
         }
         RestOverlayService instance = activeInstance;
@@ -124,12 +173,26 @@ public class RestOverlayService extends Service {
                 ? label.trim()
                 : "Tap to return to your workout";
 
-        builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        builder.setSmallIcon(R.drawable.ic_stat_ironlog)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(RestBellReceiver.openAppIntent(this))
                 .setContentTitle(title)
-                .setContentText(body);
+                .setContentText(body)
+                .addAction(
+                        new Notification.Action.Builder(
+                                0,
+                                "+30s",
+                                RestBellReceiver.actionIntent(this, RestBellReceiver.ACTION_ADD_30S, 101)
+                        ).build()
+                )
+                .addAction(
+                        new Notification.Action.Builder(
+                                0,
+                                "Skip",
+                                RestBellReceiver.actionIntent(this, RestBellReceiver.ACTION_SKIP_REST, 102)
+                        ).build()
+                );
 
         if (!silent && due > System.currentTimeMillis()) {
             builder.setWhen(due).setUsesChronometer(true);
@@ -169,6 +232,10 @@ public class RestOverlayService extends Service {
 
     private void removeOverlay() {
         main.removeCallbacks(render);
+        if (snapAnimator != null) {
+            snapAnimator.cancel();
+            snapAnimator = null;
+        }
         if (bubble != null && wm != null) {
             try {
                 wm.removeView(bubble);
@@ -202,7 +269,7 @@ public class RestOverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = Math.max(dp(12), dm.widthPixels - dp(128));
+        lp.x = Math.max(dp(10), dm.widthPixels - dp(112));
         lp.y = dp(96);
 
         TextView view = new TextView(this);
@@ -231,6 +298,10 @@ public class RestOverlayService extends Service {
             public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        if (snapAnimator != null) {
+                            snapAnimator.cancel();
+                            snapAnimator = null;
+                        }
                         downRawX = e.getRawX();
                         downRawY = e.getRawY();
                         downTime = System.currentTimeMillis();
@@ -258,6 +329,25 @@ public class RestOverlayService extends Service {
                                 startActivity(RestBellReceiver.mainLaunchIntent(RestOverlayService.this));
                             } catch (RuntimeException ignored) {
                             }
+                        } else {
+                            DisplayMetrics metrics = getResources().getDisplayMetrics();
+                            int maxX = Math.max(0, metrics.widthPixels - v.getWidth());
+                            int margin = dp(10);
+                            int targetX = (lp.x + v.getWidth() / 2 < metrics.widthPixels / 2)
+                                    ? Math.min(margin, maxX)
+                                    : Math.max(0, maxX - margin);
+                            snapAnimator = ValueAnimator.ofInt(lp.x, targetX);
+                            snapAnimator.setDuration(180L);
+                            snapAnimator.setInterpolator(new DecelerateInterpolator());
+                            snapAnimator.addUpdateListener(anim -> {
+                                if (bubble != v || wm == null) return;
+                                lp.x = (int) anim.getAnimatedValue();
+                                try {
+                                    wm.updateViewLayout(v, lp);
+                                } catch (RuntimeException ignored) {
+                                }
+                            });
+                            snapAnimator.start();
                         }
                         return true;
                     }
@@ -293,6 +383,12 @@ public class RestOverlayService extends Service {
             return START_NOT_STICKY;
         }
 
+        sDue = due;
+        sMuted = silent;
+        sLabel = label;
+        sShowOverlay = showOverlay;
+        readyDismissScheduled = false;
+
         running = true;
         activeInstance = this;
 
@@ -310,6 +406,7 @@ public class RestOverlayService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        sDue = 0L;
         if (activeInstance == this) activeInstance = null;
         main.removeCallbacksAndMessages(null);
         if (screenRegistered) {

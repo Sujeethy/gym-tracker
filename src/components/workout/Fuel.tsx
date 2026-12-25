@@ -1,7 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Profile } from '../../lib/athlete';
 import { calculate, defaultDay, fmt } from '../../lib/diet';
+import {
+	computeNutritionCheckIn,
+	computeWeightTrendEWMA,
+	getDailyLoggedNutrition,
+	PHASE_PRESETS,
+} from '../../lib/nutritionCoach';
 import { Flame, Pencil } from 'lucide-react';
 import { db } from '../../lib/db';
 import type { CheckIn } from '../../types/domain';
@@ -40,27 +46,99 @@ export function Fuel({
 	const [weekly, setWeekly] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const today = useToday();
-	const summary = p.menu
-		? calculate(p.diet?.[dayKey(today)] || defaultDay(today, p.diet), today, p.menu)
-		: null;
-	const recent = rows.filter(
-		(r) => r.day >= dayKey(today, weekly ? -6 : 0) && r.day <= dayKey(today)
+	const todayStr = dayKey(today);
+	const phase = p.nutritionCoach?.phase ?? 'lean_bulk';
+	const preset = PHASE_PRESETS[phase];
+	const ewma = useMemo(() => computeWeightTrendEWMA(rows), [rows]);
+	const checkIn = useMemo(
+		() => computeNutritionCheckIn(rows, p, goals, today),
+		[rows, p, goals, today]
 	);
-	const logged = recent.length > 0;
+	const summary = p.menu
+		? calculate(p.diet?.[todayStr] || defaultDay(today, p.diet), today, p.menu)
+		: null;
+	const byDay = useMemo(() => new Map(rows.map((r) => [r.day, r])), [rows]);
+
+	const windowDays = useMemo(() => {
+		const len = weekly ? 7 : 1;
+		return Array.from({ length: len }, (_, i) => dayKey(today, -i));
+	}, [today, weekly]);
+
+	const unifiedMetrics = useMemo(() => {
+		const totals = windowDays.map((day) => ({
+			day,
+			nut: getDailyLoggedNutrition(day, p, byDay.get(day) ?? null),
+			row: byDay.get(day) ?? null,
+		}));
+		const protVals = totals.map((t) => t.nut.protein).filter((v) => v > 0);
+		const calVals = totals.map((t) => t.nut.kcal).filter((v) => v > 0);
+		const sleepVals = totals
+			.map((t) => t.row?.sleep_hours)
+			.filter((v): v is number => v != null && v > 0);
+		const kgVals = totals.map((t) => t.row?.kg).filter((v): v is number => v != null && v > 0);
+		const avg = (list: number[]) =>
+			list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
+		return {
+			protein_g: { avg: avg(protVals), count: protVals.length },
+			calories: { avg: avg(calVals), count: calVals.length },
+			sleep_hours: { avg: avg(sleepVals), count: sleepVals.length },
+			kg: { avg: avg(kgVals), count: kgVals.length },
+		};
+	}, [windowDays, p, byDay]);
+
+	const loggedToday =
+		unifiedMetrics.calories.count > 0 ||
+		unifiedMetrics.protein_g.count > 0 ||
+		byDay.has(todayStr);
+	const checkInReady =
+		(!p.nutritionCoach?.lastCheckInDay && rows.length >= 7) ||
+		Boolean(
+			p.nutritionCoach?.lastCheckInDay && p.nutritionCoach.lastCheckInDay <= dayKey(today, -7)
+		);
+
 	return (
 		<section className="panel fuel">
 			<div className="line">
 				<h2 className="flex items-center gap-2">
 					<Flame size={20} color="var(--accent)" />
-					Lean bulk
+					Nutrition Coach
 				</h2>
 				<button className="link" onClick={() => setEdit(true)}>
 					<Pencil size={14} />
 					Targets
 				</button>
 			</div>
+			<div className="flex flex-wrap items-center gap-1.5 my-2 text-[10px] font-bold">
+				<span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+					{preset.label}
+				</span>
+				{checkInReady && (
+					<span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-200">
+						Weekly Check-In Ready
+					</span>
+				)}
+				{checkIn.estimatedTdee && (
+					<span className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-800 text-zinc-200 tabular-nums">
+						TDEE ~{checkIn.estimatedTdee} kcal
+					</span>
+				)}
+				{ewma.weeklyRatePct !== null && (
+					<span className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-800 text-zinc-300 tabular-nums">
+						{ewma.weeklyRatePct >= 0 ? '+' : ''}
+						{ewma.weeklyRatePct}%/wk
+					</span>
+				)}
+			</div>
 			<button className="diet-access" onClick={meals}>
-				Meal plan <span>{summary ? summary.logged + ' / 5 eaten' : 'Open'} →</span>
+				Meal plan{' '}
+				<span>
+					{summary
+						? summary.logged + ' / 5 eaten'
+						: unifiedMetrics.calories.count > 0 && !weekly
+							? Math.round(unifiedMetrics.calories.avg ?? 0) + ' kcal'
+							: 'Open Coach'}{' '}
+					→
+				</span>
 			</button>
 			{summary && (
 				<div className="nut-summary">
@@ -69,10 +147,6 @@ export function Fuel({
 						{fmt(summary.total[1])} g protein · {fmt(summary.total[2])} g carbs ·{' '}
 						{fmt(summary.total[3])} g fat
 					</p>
-					<p>
-						Eaten · {fmt(summary.actual[0])} kcal · {fmt(summary.actual[1])} g protein
-					</p>
-					<small>Manual check-ins below</small>
 				</div>
 			)}
 			<div className="switcher">
@@ -84,8 +158,7 @@ export function Fuel({
 				</button>
 			</div>
 			{measures.map(([field, label, unit]) => {
-				const values = recent.flatMap((row) => (row[field] === null ? [] : [row[field]]));
-				const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+				const stat = unifiedMetrics[field];
 				const target = goals[field];
 				if (field === 'kg' && !target) return null;
 				return (
@@ -93,28 +166,28 @@ export function Fuel({
 						<div className="line">
 							<span>
 								{label}
-								{weekly ? ' · ' + values.length + 'd' : ''}
+								{weekly ? ' · ' + stat.count + 'd' : ''}
 							</span>
 							<b>
-								{avg === null ? '—' : +avg.toFixed(2)}
+								{stat.avg === null ? '—' : +stat.avg.toFixed(field === 'kg' ? 2 : 1)}
 								{target ? ' / ' + target : ''} {unit}
 							</b>
 						</div>
 						{target && (
-							<progress aria-label={label} max={target} value={Math.min(target, avg ?? 0)} />
+							<progress aria-label={label} max={target} value={Math.min(target, stat.avg ?? 0)} />
 						)}
 					</div>
 				);
 			})}
 			{weekly ? (
-				<p className="fine">Averages include only days with a value.</p>
+				<p className="fine">Unifies food logs, structured menu &amp; manual check-ins.</p>
 			) : (
 				<button className="link" onClick={check}>
-					{logged ? 'Update today’s log' : 'Log today’s intake'}
+					{loggedToday ? 'Update today’s check-in' : 'Log today’s check-in'}
 				</button>
 			)}
 			{edit && (
-				<Sheet title="Lean-bulk targets" close={() => setEdit(false)}>
+				<Sheet title="Daily nutrition targets" close={() => setEdit(false)}>
 					<form
 						onSubmit={async (e) => {
 							e.preventDefault();

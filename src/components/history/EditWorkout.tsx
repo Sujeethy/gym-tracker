@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Sheet } from '../workout/Tools';
 import { revise, dateLabel } from '../../lib/logbook';
 import type { WorkoutSession, WorkoutSet, SplitExercise } from '../../types/domain';
+import { appConfirm } from '../common/DialogHost';
 export default function EditWorkout({
 	session,
 	sets,
@@ -60,7 +61,15 @@ export default function EditWorkout({
 				className="log-edit"
 				onSubmit={async (e) => {
 					e.preventDefault();
-					if (removed && !confirm('Remove ' + removed + ' saved set(s) from this workout?')) return;
+					if (
+						removed &&
+						!(await appConfirm({
+							title: `Remove ${removed} saved set${removed === 1 ? '' : 's'}?`,
+							description: 'Removed sets will be deleted from this workout after saving.',
+							confirmLabel: 'Remove & Save',
+						}))
+					)
+						return;
 					lock(true);
 					try {
 						await revise(session, original, rows, note);

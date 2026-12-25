@@ -18,6 +18,7 @@ import {
 import { planned, type Schedule } from './planner';
 import { dayKey } from './training';
 import { muscleReport } from './muscleReport';
+import { getExerciseStimulusSignal } from './coachingEngine';
 
 export function coverage(
 	plan: Split[],
@@ -153,11 +154,15 @@ export function prescription(
 	p: Profile,
 	step: number,
 	light: boolean,
-	today: Date
+	today: Date,
+	options?: { targetRir?: number; isDeload?: boolean; readinessScore?: number }
 ) {
 	const info = gear(p, ex.exerciseName);
 	const diary = p.diary?.[dayKey(today)];
-	const tired = !!diary && (diary.soreness >= 4 || (!!diary.energy && diary.energy <= 2));
+	const isDeload = Boolean(light || options?.isDeload);
+	const tired =
+		(!!diary && (diary.soreness >= 4 || (!!diary.energy && diary.energy <= 2))) ||
+		(options?.readinessScore != null && options.readinessScore < 50);
 	const cache = new Map<string, WorkoutSet[]>();
 	const result = ex.sets.map((s, i) => {
 		const key = JSON.stringify([s.kind, s.side]);
@@ -202,35 +207,46 @@ export function prescription(
 				.slice(1)
 				.every((w, j) => w.weight_kg === stable[j].weight_kg && w.reps > stable[j].reps);
 		const feedback = p.feedback?.[prev[0]?.id];
-		const cautious = feedback === 'Too demanding' || feedback === 'Uncomfortable';
+		const stim = getExerciseStimulusSignal(p, ex.exerciseName, today);
+		const cautious =
+			feedback === 'Too demanding' || feedback === 'Uncomfortable' || stim.jointPain;
 		const hold =
 			cautious ||
-			light ||
+			isDeload ||
 			tired ||
 			falling ||
 			limit ||
 			!info.available ||
 			!goal ||
 			(s.kind && s.kind !== 'Working');
+		const inc = info.step || step || 2.5;
 		let weight = last?.weight_kg ?? s.weightKg,
 			reps = last?.reps ?? s.reps;
 		let why = !last
 			? 'Log a baseline'
 			: !info.available
 				? 'Unavailable here'
-				: cautious
-					? 'Review prior feedback · ' + feedback
-					: light
-						? 'Lighter week · choose a comfortable load'
-						: tired
-							? 'Readiness · review before progressing'
-							: limit
-								? 'Effort or reps · hold'
-								: falling
-									? 'Two declines · review recovery'
-									: !goal
-										? 'Repeat · incomplete history'
-										: 'Match last time';
+				: stim.jointPain && stim.note
+					? stim.note
+					: cautious
+						? 'Review prior feedback · ' + feedback
+						: isDeload
+							? 'Deload week · ~85–90% load @ 3–4 RIR'
+							: tired
+								? 'Readiness · review before progressing'
+								: limit
+									? 'Effort or reps · hold'
+									: falling
+										? 'Two declines · review recovery'
+										: !goal
+											? 'Repeat · incomplete history'
+											: stim.lowStimulusStreak && stim.note
+												? stim.note
+												: 'Match last time';
+		if (isDeload && last && last.weight_kg > 0 && (!s.kind || s.kind === 'Working')) {
+			const scaled = Math.max(0, Math.round((last.weight_kg * 0.875) / inc) * inc);
+			weight = +scaled.toFixed(2);
+		}
 		if (!hold && last && goal && match) {
 			const top = prev[0].weight_kg;
 			const lag = prev.findIndex((v) => v.weight_kg < top);
@@ -263,6 +279,22 @@ export function prescription(
 					why = 'All sets at ceiling';
 				} else why = 'No small stack increase';
 			} else if (
+				last.rir != null &&
+				last.rir >= 3 &&
+				!options?.isDeload &&
+				last.set_number === goal.number
+			) {
+				if (reps >= +match[2]) {
+					const next = stack.length ? stack.find((w) => w > weight) : +(weight + inc).toFixed(2);
+					if (next) {
+						weight = next;
+						reps = +match[1];
+					}
+				} else {
+					reps = Math.min(+match[2], reps + 2);
+				}
+				why = `High RIR (${last.rir}) · ready to progress`;
+			} else if (
 				last.set_number === goal.number &&
 				goal.r === reps + 1 &&
 				goal.w === weight &&
@@ -278,15 +310,13 @@ export function prescription(
 			reps,
 			why,
 			count,
+			targetRir: options?.targetRir ?? null,
 			apply:
 				!!last &&
 				!s.completed &&
 				info.available &&
 				!cautious &&
-				!light &&
-				!limit &&
-				!tired &&
-				!falling,
+				((isDeload && (!s.kind || s.kind === 'Working')) || (!limit && !tired && !falling)),
 			last,
 		};
 	});
@@ -298,16 +328,21 @@ export function previewLift(
 	sets: WorkoutSet[],
 	p: Profile,
 	today: Date,
-	uid: string
+	uid: string,
+	coachingOptions?: { targetRir?: number; isDeload?: boolean; readinessScore?: number }
 ) {
 	const todayKey = dayKey(today);
 	const past = sets
 		.filter((s) => comparable(p, s, e.name))
 		.sort((a, b) => a.completed_at.localeCompare(b.completed_at));
+	const manualDeload = Boolean(p.deloadUntil && todayKey <= p.deloadUntil);
+	const deloadWeek = p.block ? (p.block.deloadWeek ?? p.block.weeks) : 0;
 	const light =
-		!!p.block?.light &&
-		todayKey >= dayKey(new Date(p.block.start + 'T12:00'), (p.block.weeks - 1) * 7) &&
-		todayKey < dayKey(new Date(p.block.start + 'T12:00'), p.block.weeks * 7);
+		coachingOptions?.isDeload ??
+		(manualDeload ||
+			(!!p.block?.light &&
+				todayKey >= dayKey(new Date(p.block.start + 'T12:00'), (deloadWeek - 1) * 7) &&
+				todayKey < dayKey(new Date(p.block.start + 'T12:00'), p.block.weeks * 7)));
 	const options = prescription(
 		{
 			exerciseName: e.name,
@@ -324,7 +359,8 @@ export function previewLift(
 		p,
 		Number(localStorage.getItem('step:' + uid)) || 2.5,
 		light,
-		today
+		today,
+		coachingOptions
 	);
 	const option =
 		options.find(

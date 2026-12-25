@@ -5,17 +5,21 @@ import { SessionTools } from './LiftTools';
 import { dayKey } from '../../lib/training';
 import { lazy, Suspense, useMemo, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { unlockAudio } from '../../lib/audio';
 import { db, LOCAL_USER_ID } from '../../lib/db';
 import { personalBest } from '../../lib/planner';
 const EditWorkout = lazy(() => import('../history/EditWorkout'));
 import { Dashboard } from './Dashboard';
-import { PlateTool } from './Tools';
+import { PlateTool, Sheet } from './Tools';
 import { computeElapsedSec, computeSessionSummary, formatMmSs } from '../../lib/restMath';
 import { enqueueMutation } from '../../lib/sync';
 import { parseWarmupsFromNotes } from '../../lib/warmups';
 import { useRestTimer } from '../../hooks/useRestTimer';
+import { computeMesocycleState, computeReadiness } from '../../lib/coachingEngine';
+import { IronLogTimer, isNativeAndroid } from '../../lib/nativeTimer';
+import { appAlert, appConfirm } from '../common/DialogHost';
+import { ScreenSkeleton } from '../common/Skeleton';
 import type {
 	ActiveExerciseDraft,
 	ActiveSetDraft,
@@ -91,9 +95,11 @@ export function WorkoutScreen({
 	}, [reveal, activeSession]);
 	const [step, setStep] = useState(() => Number(localStorage.getItem('step:' + userId)) || 2.5);
 	const [editing, editWorkout] = useState<import('../../types/domain').WorkoutSession>();
-	const { sessions, stats, p, sets: prior, today, ready } = useAthlete(userId);
+	const { sessions, stats, p, sets: prior, checks, today, ready } = useAthlete(userId);
 	const [toast, notify] = useState('');
 	const [finished, recap] = useState('');
+	const [addExOpen, setAddExOpen] = useState(false);
+	const [addExQuery, setAddExQuery] = useState('');
 	const [undo, remember] = useState<{
 		before: ActiveWorkoutSession;
 		after: ActiveWorkoutSession;
@@ -120,7 +126,11 @@ export function WorkoutScreen({
 			return true;
 		});
 		remember(ok && reversible && after ? { before, after } : null);
-		if (!ok) window.alert('Workout changed. Review the latest sets and retry.');
+		if (!ok)
+			void appAlert({
+				title: 'Workout updated elsewhere',
+				description: 'Workout changed. Review the latest sets and retry.',
+			});
 		return ok;
 	}
 	async function editTimer(change: (timer: ActiveWorkoutSession['restTimer']) => void) {
@@ -152,14 +162,31 @@ export function WorkoutScreen({
 			.filter((s) => s.session_id === rows[0]?.session_id)
 			.sort((a, b) => a.set_number - b.set_number);
 	};
-	const light =
-		!!p.block?.light &&
-		dayKey(today) >= dayKey(new Date(p.block.start + 'T12:00'), (p.block.weeks - 1) * 7) &&
-		dayKey(today) < dayKey(new Date(p.block.start + 'T12:00'), p.block.weeks * 7);
+	const readiness = useMemo(
+		() => computeReadiness(sessions, prior, checks, p, today),
+		[sessions, prior, checks, p, today]
+	);
+	const mesocycle = useMemo(
+		() => computeMesocycleState(p, today, readiness),
+		[p, today, readiness]
+	);
+	const effectiveDeload = mesocycle.isDeload;
+	const coachingOptions = useMemo(
+		() => ({
+			targetRir: mesocycle.targetRir,
+			isDeload: effectiveDeload,
+			readinessScore: readiness.score,
+		}),
+		[mesocycle.targetRir, effectiveDeload, readiness.score]
+	);
 	const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
 	const [showSummary, setShowSummary] = useState<string>();
 	const [confirmDiscard, setConfirmDiscard] = useState<ActiveWorkoutSession | null>(null);
 	const [workoutElapsedTick, setWorkoutElapsedTick] = useState(() => Date.now());
+	const [pendingStimulus, setPendingStimulus] = useState<{
+		name: string;
+		firstSetId?: string;
+	} | null>(null);
 
 	const restTimerView = useRestTimer(
 		p.silent && activeSession
@@ -174,6 +201,47 @@ export function WorkoutScreen({
 	useEffect(() => {
 		onActiveWorkoutChange(Boolean(activeSession));
 	}, [activeSession, onActiveWorkoutChange]);
+
+	useEffect(() => {
+		if (!isNativeAndroid()) return;
+		let handle: { remove: () => Promise<void> } | null = null;
+		let cancelled = false;
+		void IronLogTimer.addListener('timerAction', (ev) => {
+			if (cancelled) return;
+			if (ev.action === 'add30') {
+				void db.activeSession
+					.where('id')
+					.equals('current')
+					.modify((d) => {
+						if (d.userId === userId && d.restTimer.startedAt !== null) {
+							const fromDue =
+								ev.due > 0 ? Math.ceil((ev.due - d.restTimer.startedAt) / 1000) : 0;
+							d.restTimer.targetSec = Math.max(d.restTimer.targetSec + 30, fromDue);
+							d.restTimer.alerted = false;
+						}
+					});
+			} else if (ev.action === 'skip') {
+				void db.activeSession
+					.where('id')
+					.equals('current')
+					.modify((d) => {
+						if (d.userId === userId) {
+							d.restTimer.startedAt = null;
+							d.restTimer.alerted = false;
+						}
+					});
+			}
+		})
+			.then((h) => {
+				if (cancelled) void h.remove();
+				else handle = h;
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+			if (handle) void handle.remove().catch(() => {});
+		};
+	}, [userId]);
 
 	// Keep top workout duration display current from startedAt timestamp
 	useEffect(() => {
@@ -196,9 +264,15 @@ export function WorkoutScreen({
 
 	async function buildDraftSetsForExercise(
 		exerciseName: string,
-		targetSets: number
+		targetSets: number,
+		loadMultiplier = 1
 	): Promise<ActiveSetDraft[]> {
 		const lastSets = lastFor(exerciseName);
+		const inc = gear(p, exerciseName).step || step || 2.5;
+		const scaleLoad = (kg: number) =>
+			loadMultiplier < 1 && kg > 0
+				? +Math.max(0, Math.round((kg * loadMultiplier) / inc) * inc).toFixed(2)
+				: kg;
 		const defaultWeight = lastSets[0]?.weight_kg ?? 0;
 		const defaultReps = lastSets[0]?.reps ?? 10;
 
@@ -207,7 +281,7 @@ export function WorkoutScreen({
 			return {
 				id: crypto.randomUUID(),
 				setNumber: idx + 1,
-				weightKg: prev?.weight_kg ?? defaultWeight,
+				weightKg: scaleLoad(prev?.weight_kg ?? defaultWeight),
 				reps: prev?.reps ?? defaultReps,
 				rir: null,
 				lastWeightKg: prev?.weight_kg ?? null,
@@ -226,6 +300,7 @@ export function WorkoutScreen({
 		install: { splits: Split[]; exercises: SplitExercise[] } | null,
 		shortened = false
 	) {
+		const applyDeload = mesocycle.isDeload;
 		const exerciseDrafts: ActiveExerciseDraft[] = await Promise.all(
 			splitExs.map(async (ex) => {
 				const parsed = parseWarmupsFromNotes(ex.notes);
@@ -237,13 +312,16 @@ export function WorkoutScreen({
 					completed: false,
 					completedAt: null,
 				}));
+				const plannedSets = applyDeload
+					? Math.max(2, Math.round(ex.target_sets * mesocycle.volumeMultiplier))
+					: ex.target_sets;
 
 				return {
 					id: crypto.randomUUID(),
 					splitExerciseId: ex.id,
 					exerciseName: ex.name,
 					plannedExerciseName: ex.name,
-					targetSets: ex.target_sets,
+					targetSets: plannedSets,
 					targetRepRange: ex.target_rep_range,
 					targetRestSec: ex.target_rest_sec,
 					backups: ex.backups,
@@ -251,7 +329,11 @@ export function WorkoutScreen({
 					swappedFor: null,
 					swapReason: null,
 					warmups,
-					sets: await buildDraftSetsForExercise(ex.name, ex.target_sets),
+					sets: await buildDraftSetsForExercise(
+						ex.name,
+						plannedSets,
+						applyDeload ? mesocycle.loadMultiplier : 1
+					),
 				};
 			})
 		);
@@ -259,7 +341,7 @@ export function WorkoutScreen({
 		const session: ActiveWorkoutSession = {
 			id: 'current',
 			sessionId: crypto.randomUUID(),
-			shortened,
+			shortened: shortened || applyDeload,
 			userId,
 			splitId: split.id,
 			splitName: split.name,
@@ -353,13 +435,12 @@ export function WorkoutScreen({
 		if (
 			markingDone &&
 			((existingMax > 0 && targetSet.weightKg > existingMax * 1.35) || targetSet.reps > 60) &&
-			!confirm(
-				'Unusual jump. Confirm ' +
-					targetSet.weightKg +
-					' kg × ' +
-					targetSet.reps +
-					' before logging?'
-			)
+			!(await appConfirm({
+				title: 'Unusual jump detected',
+				description: `Confirm logging ${targetSet.weightKg} kg × ${targetSet.reps} reps?`,
+				confirmLabel: 'Confirm & Log',
+				destructive: false,
+			}))
 		)
 			return;
 		notify('');
@@ -439,6 +520,9 @@ export function WorkoutScreen({
 					: current && pending(current)
 						? current
 						: nextExercises.find(pending);
+			if (current && !pending(current) && dest && dest.id !== exerciseDraftId) {
+				setPendingStimulus({ name: current.exerciseName, firstSetId: current.sets[0]?.id });
+			}
 			const mobile = window.matchMedia('(max-width: 640px)').matches;
 			if (paired || (focus !== 'all' && (mobile || focus))) setFocus(dest?.id ?? exerciseDraftId);
 			if (mobile) {
@@ -553,6 +637,154 @@ export function WorkoutScreen({
 			}))
 		)
 			return;
+	}
+
+	async function handleGenerateWarmups(exerciseDraftId: string) {
+		if (!activeSession) return;
+		const targetEx = activeSession.exercises.find((ex) => ex.id === exerciseDraftId);
+		const workWeight = targetEx?.sets[0]?.weightKg ?? 0;
+		if (!targetEx || workWeight < 20) return;
+		const inc = gear(p, targetEx.exerciseName).step || step || 2.5;
+		const loads = [
+			...new Set(
+				[0.4, 0.6, 0.8].map((f) => +(Math.round((f * workWeight) / inc) * inc).toFixed(2))
+			),
+		].filter((n) => n > 0 && n < workWeight);
+		const repsList = [8, 5, 3];
+		const ramps: ActiveWarmupDraft[] = loads.map((n, i) => ({
+			id: crypto.randomUUID(),
+			label: `Ramp ${i + 1}`,
+			prescription: `${n} kg × ${repsList[i] ?? 3}`,
+			targetRestSec: 60,
+			completed: false,
+			completedAt: null,
+		}));
+		if (!ramps.length) return;
+		const nextExercises = activeSession.exercises.map((ex) =>
+			ex.id === exerciseDraftId ? { ...ex, warmups: [...(ex.warmups ?? []), ...ramps] } : ex
+		);
+		await replace(activeSession, { ...activeSession, exercises: nextExercises });
+	}
+
+	async function handleStimulusFeedback(
+		exerciseName: string,
+		firstSetId: string | undefined,
+		pump: 1 | 2 | 3,
+		joints: 1 | 2 | 3
+	) {
+		if (!activeSession) return;
+		const key = `${activeSession.sessionId}:${exerciseName}`;
+		const day = dayKey(today);
+		await updateProfile(userId, (v) => ({
+			...v,
+			stimulusLog: {
+				...v.stimulusLog,
+				[key]: { pump, joints, day },
+			},
+			feedback:
+				firstSetId && (joints === 1 || pump >= 2)
+					? {
+							...v.feedback,
+							[firstSetId]: joints === 1 ? 'Uncomfortable' : 'Good stimulus',
+						}
+					: v.feedback,
+		}));
+	}
+
+	async function handleApplyAllTargets(
+		exerciseDraftId: string,
+		updates: { id: string; weightKg: number; reps: number }[]
+	) {
+		if (!activeSession || !updates.length) return;
+		remember(null);
+		const map = new Map(updates.map((u) => [u.id, u]));
+		await db.activeSession
+			.where('id')
+			.equals('current')
+			.modify((d) => {
+				if (d.sessionId !== activeSession.sessionId || d.userId !== userId) return;
+				const ex = d.exercises.find((e) => e.id === exerciseDraftId);
+				if (!ex) return;
+				for (const s of ex.sets) {
+					const u = map.get(s.id);
+					if (u && !s.completed) {
+						s.weightKg = u.weightKg;
+						s.reps = u.reps;
+					}
+				}
+			});
+	}
+
+	async function handleRestoreFullSets() {
+		if (!activeSession) return;
+		const nextExercises = activeSession.exercises.map((ex) => {
+			const template = ex.splitExerciseId
+				? allExercises?.find((e) => e.id === ex.splitExerciseId)
+				: undefined;
+			const origTarget = Math.max(ex.targetSets, template?.target_sets ?? ex.targetSets);
+			const restoredSets = ex.sets.map((s) =>
+				!s.completed && s.lastWeightKg != null && s.lastWeightKg > 0 && s.weightKg < s.lastWeightKg
+					? { ...s, weightKg: s.lastWeightKg }
+					: s
+			);
+			const lastSets = lastFor(ex.exerciseName);
+			while (restoredSets.length < origTarget) {
+				const idx = restoredSets.length;
+				const prev = lastSets[idx] ?? lastSets[lastSets.length - 1];
+				const ref = restoredSets[restoredSets.length - 1];
+				restoredSets.push({
+					id: crypto.randomUUID(),
+					setNumber: idx + 1,
+					weightKg: prev?.weight_kg ?? ref?.lastWeightKg ?? ref?.weightKg ?? 0,
+					reps: prev?.reps ?? ref?.reps ?? 10,
+					rir: null,
+					lastWeightKg: prev?.weight_kg ?? ref?.lastWeightKg ?? null,
+					lastReps: prev?.reps ?? ref?.lastReps ?? null,
+					completed: false,
+					completedAt: null,
+					actualRestSec: null,
+					note: '',
+				});
+			}
+			return { ...ex, targetSets: origTarget, sets: restoredSets };
+		});
+		const ok = await replace(activeSession, {
+			...activeSession,
+			shortened: false,
+			exercises: nextExercises,
+		});
+		if (ok) notify('Full sets and prior loads restored');
+	}
+
+	async function handleAddExercise(name: string) {
+		if (!activeSession) return;
+		const trimmed = name.trim();
+		if (!trimmed) return;
+		const template = allExercises?.find((e) => e.name.toLowerCase() === trimmed.toLowerCase());
+		const newDraft: ActiveExerciseDraft = {
+			id: crypto.randomUUID(),
+			splitExerciseId: null,
+			exerciseName: template?.name ?? trimmed,
+			plannedExerciseName: template?.name ?? trimmed,
+			targetSets: template?.target_sets ?? 3,
+			targetRepRange: template?.target_rep_range ?? '8-12',
+			targetRestSec: template?.target_rest_sec ?? 120,
+			backups: template?.backups ?? [],
+			notes: '',
+			swappedFor: null,
+			swapReason: null,
+			warmups: [],
+			sets: await buildDraftSetsForExercise(template?.name ?? trimmed, template?.target_sets ?? 3),
+		};
+		const ok = await replace(activeSession, {
+			...activeSession,
+			exercises: [...activeSession.exercises, newDraft],
+		});
+		if (ok) {
+			setAddExOpen(false);
+			setAddExQuery('');
+			setFocus(newDraft.id);
+		}
 	}
 
 	async function performSwap(
@@ -768,6 +1000,7 @@ export function WorkoutScreen({
 		remember(null);
 		notify('');
 		setFocus(null);
+		setPendingStimulus(null);
 		setShowSummary(undefined);
 		onTriggerSync();
 	}
@@ -783,6 +1016,7 @@ export function WorkoutScreen({
 			onTriggerSync();
 		}
 		setFocus(null);
+		setPendingStimulus(null);
 		remember(null);
 		notify('');
 	}
@@ -813,7 +1047,7 @@ export function WorkoutScreen({
 					/>
 				)}
 				{editing && (
-					<Suspense fallback={<p>Opening workout…</p>}>
+					<Suspense fallback={<ScreenSkeleton label="Opening workout…" />}>
 						<EditWorkout
 							session={editing}
 							sets={prior}
@@ -985,15 +1219,44 @@ export function WorkoutScreen({
 					session={activeSession}
 					history={prior}
 					p={p}
-					light={light}
+					light={effectiveDeload}
 					step={step}
 					today={today}
 					current={upcomingLift?.id}
 					undo={remember}
 					focus={setFocus}
 					swap={performSwap}
+					coachingOptions={coachingOptions}
 				/>
-				{light && <p className="fine">Lighter week · progression prompts paused.</p>}
+				{effectiveDeload && (
+					<div className="mt-2 rounded-xl bg-amber-950/35 border border-amber-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-200">
+						<div className="flex items-start gap-2 min-w-0">
+							<ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+							<span>
+								Deload auto-applied (~55% sets · ~87.5% load @ 3.5 RIR)
+							</span>
+						</div>
+						{lifts.some((ex) => {
+							const orig = ex.splitExerciseId
+								? allExercises?.find((e) => e.id === ex.splitExerciseId)?.target_sets
+								: undefined;
+							return (
+								(orig != null && ex.sets.length < orig) ||
+								ex.sets.some(
+									(s) => !s.completed && s.lastWeightKg != null && s.weightKg < s.lastWeightKg
+								)
+							);
+						}) && (
+							<button
+								type="button"
+								onClick={() => void handleRestoreFullSets()}
+								className="h-7 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-bold text-amber-100 shrink-0 transition"
+							>
+								Restore full sets
+							</button>
+						)}
+					</div>
+				)}
 				<div className="segments">
 					{lifts.map((ex, i) => (
 						<button
@@ -1039,6 +1302,14 @@ export function WorkoutScreen({
 			</section>
 			<div className="line text-sm text-zinc-400">
 				<PlateTool initial={lifts[index]?.sets.find((s) => !s.completed)?.weightKg || 60} />
+				<button
+					type="button"
+					onClick={() => setAddExOpen(true)}
+					className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-emerald-300 transition shrink-0"
+				>
+					<Plus className="w-3.5 h-3.5" />
+					Add Exercise
+				</button>
 				<select
 					className="step"
 					aria-label="Weight increment"
@@ -1065,6 +1336,105 @@ export function WorkoutScreen({
 					kg lifted
 				</span>
 			</div>
+			{pendingStimulus && (() => {
+				const stimKey = `${activeSession.sessionId}:${pendingStimulus.name}`;
+				const saved = p.stimulusLog?.[stimKey];
+				return (
+					<div className="rounded-2xl bg-zinc-900 border border-emerald-500/35 p-3 space-y-2 text-xs">
+						<div className="flex items-center justify-between gap-2">
+							<b className="text-zinc-100 truncate">
+								Quick stimulus check · {pendingStimulus.name}
+							</b>
+							<button
+								type="button"
+								aria-label="Dismiss stimulus check"
+								onClick={() => setPendingStimulus(null)}
+								className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 shrink-0"
+							>
+								<X className="w-4 h-4" />
+							</button>
+						</div>
+						<div className="grid grid-cols-2 gap-2">
+							<div className="space-y-1">
+								<span className="text-[10px] uppercase tracking-wider text-zinc-500">Pump</span>
+								<div className="flex gap-1">
+									{(
+										[
+											{ val: 1, label: 'Low' },
+											{ val: 2, label: 'Good' },
+											{ val: 3, label: 'High' },
+										] as const
+									).map(({ val, label }) => {
+										const curJoints = (saved?.joints ?? 3) as 1 | 2 | 3;
+										return (
+											<button
+												key={val}
+												type="button"
+												aria-pressed={saved?.pump === val}
+												onClick={() =>
+													void handleStimulusFeedback(
+														pendingStimulus.name,
+														pendingStimulus.firstSetId,
+														val,
+														curJoints
+													)
+												}
+												className={`flex-1 h-7 rounded-md text-[10px] font-bold border transition ${
+													saved?.pump === val
+														? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+														: 'bg-zinc-950 border-zinc-800 text-zinc-300'
+												}`}
+											>
+												{label}
+											</button>
+										);
+									})}
+								</div>
+							</div>
+							<div className="space-y-1">
+								<span className="text-[10px] uppercase tracking-wider text-zinc-500">Joints</span>
+								<div className="flex gap-1">
+									{(
+										[
+											{ val: 3, label: 'Great' },
+											{ val: 2, label: 'Tight' },
+											{ val: 1, label: 'Pain' },
+										] as const
+									).map(({ val, label }) => {
+										const curPump = (saved?.pump ?? 2) as 1 | 2 | 3;
+										return (
+											<button
+												key={val}
+												type="button"
+												aria-pressed={saved?.joints === val}
+												onClick={() =>
+													void handleStimulusFeedback(
+														pendingStimulus.name,
+														pendingStimulus.firstSetId,
+														curPump,
+														val
+													)
+												}
+												className={`flex-1 h-7 rounded-md text-[10px] font-bold border transition ${
+													saved?.joints === val
+														? val === 1
+															? 'bg-red-500 border-red-400 text-zinc-950'
+															: val === 2
+																? 'bg-amber-400 border-amber-300 text-zinc-950'
+																: 'bg-emerald-500 border-emerald-400 text-zinc-950'
+														: 'bg-zinc-950 border-zinc-800 text-zinc-300'
+												}`}
+											>
+												{label}
+											</button>
+										);
+									})}
+								</div>
+							</div>
+						</div>
+					</div>
+				);
+			})()}
 			{/* Exercise Cards */}
 			<div className="space-y-3">
 				{(index >= 0 ? [lifts[index]] : lifts).map((ex) => (
@@ -1075,7 +1445,9 @@ export function WorkoutScreen({
 						step={gear(p, ex.exerciseName).step || step}
 						p={p}
 						uid={userId}
-						light={light}
+						light={effectiveDeload}
+						sessionId={activeSession.sessionId}
+						coachingOptions={coachingOptions}
 						onRamp={(id, value) => {
 							void db.activeSession
 								.where('id')
@@ -1106,10 +1478,15 @@ export function WorkoutScreen({
 						}}
 						onOpenSwap={() => setSwapTargetId(ex.id)}
 						onUpdateSet={(setId, patch) => void handleUpdateSet(ex.id, setId, patch)}
+						onApplyAllTargets={(updates) => void handleApplyAllTargets(ex.id, updates)}
 						onToggleCompleteSet={(setId) => void handleToggleCompleteSet(ex.id, setId)}
 						onToggleWarmup={(warmupId) => void handleToggleCompleteWarmup(ex.id, warmupId)}
 						onAddFeeler={() => void handleAddFeeler(ex.id)}
 						onAddSet={() => void handleAddSet(ex.id)}
+						onGenerateWarmups={() => void handleGenerateWarmups(ex.id)}
+						onStimulusFeedback={(pump, joints) =>
+							void handleStimulusFeedback(ex.exerciseName, ex.sets[0]?.id, pump, joints)
+						}
 					/>
 				))}
 			</div>
@@ -1154,6 +1531,18 @@ export function WorkoutScreen({
 						t.alerted = false;
 					})
 				}
+				onAdjustSec={(delta) =>
+					void editTimer((t) => {
+						t.targetSec = Math.max(15, t.targetSec + delta);
+						t.alerted = false;
+					})
+				}
+				onSetTargetSec={(sec) =>
+					void editTimer((t) => {
+						t.targetSec = sec;
+						t.alerted = false;
+					})
+				}
 				onToggleMute={() =>
 					void editTimer((t) => {
 						t.muted = !t.muted;
@@ -1166,6 +1555,64 @@ export function WorkoutScreen({
 					})
 				}
 			/>
+
+			{addExOpen && (
+				<Sheet
+					title="Add exercise"
+					close={() => {
+						setAddExOpen(false);
+						setAddExQuery('');
+					}}
+				>
+					<div className="space-y-3">
+						<div className="relative">
+							<Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+							<input
+								type="text"
+								value={addExQuery}
+								onChange={(e) => setAddExQuery(e.target.value)}
+								placeholder="Search or type custom exercise…"
+								className="w-full h-11 pl-9 pr-3 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-50 focus:outline-none focus:border-emerald-500"
+							/>
+						</div>
+						{addExQuery.trim() && (
+							<button
+								type="button"
+								onClick={() => void handleAddExercise(addExQuery)}
+								className="w-full h-10 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center justify-between"
+							>
+								<span>Add “{addExQuery.trim()}”</span>
+								<Plus className="w-4 h-4" />
+							</button>
+						)}
+						<div className="max-h-72 overflow-y-auto space-y-1.5">
+							{Array.from(
+								new Set([
+									...(allExercises ?? []).map((e) => e.name),
+									...prior.map((s) => s.exercise_name),
+								])
+							)
+								.filter((n) =>
+									!addExQuery.trim()
+										? true
+										: n.toLowerCase().includes(addExQuery.trim().toLowerCase())
+								)
+								.slice(0, 40)
+								.map((name) => (
+									<button
+										key={name}
+										type="button"
+										onClick={() => void handleAddExercise(name)}
+										className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-left text-sm font-medium text-zinc-100 flex items-center justify-between"
+									>
+										<span className="truncate">{name}</span>
+										<Plus className="w-4 h-4 text-emerald-400 shrink-0" />
+									</button>
+								))}
+						</div>
+					</div>
+				</Sheet>
+			)}
 
 			{swapTarget && (
 				<SwapSheet
@@ -1183,6 +1630,9 @@ export function WorkoutScreen({
 			{showSummary === activeSession.sessionId && (
 				<SessionSummaryModal
 					session={activeSession}
+					allSessions={sessions}
+					allSets={prior}
+					profile={p}
 					records={records.map((ex) => ex.exerciseName + ' · ' + personalBest(ex, past(ex)))}
 					onClose={() => setShowSummary(undefined)}
 					onConfirmFinish={handleFinishWorkout}

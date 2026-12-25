@@ -20,24 +20,51 @@ export function Insights({ data }: { data: AthleteData }) {
 	);
 	const prior = stats.events.filter((e) => e.day >= dayKey(today, -27));
 	const minutes = prior.reduce((n, e) => n + e.session.total_duration_sec / 60, 0);
+	const totalWorkSets = prior.reduce((n, e) => n + e.work.length, 0);
+	const density = minutes ? Math.round((totalWorkSets * 60) / minutes) : 0;
+	const totalWins = prior.reduce((n, e) => n + e.wins.length, 0);
+	const restBuckets = [0, 60, 120, 180].map((low, i) => {
+		const list = series.filter(
+			(s) => s.actual_rest_sec! >= low && (i === 3 || s.actual_rest_sec! < low + 60)
+		);
+		return {
+			label: `${low}${i === 3 ? '+' : `–${low + 59}`} s`,
+			count: list.length,
+			avgReps: list.length ? +(list.reduce((n, s) => n + s.reps, 0) / list.length).toFixed(1) : 0,
+		};
+	});
+	const maxBucketSets = Math.max(1, ...restBuckets.map((b) => b.count));
 	return (
 		<>
-			<section className="surface">
+			<section className="surface space-y-3">
 				<h2>Last 28 days</h2>
-				<p>
-					{prior.length} sessions · {Math.round(minutes)} minutes ·{' '}
-					{minutes ? Math.round((prior.reduce((n, e) => n + e.work.length, 0) * 60) / minutes) : 0}{' '}
-					sets per hour
-				</p>
-				<p>
-					{prior.reduce((n, e) => n + e.wins.length, 0)} new records · {stats.completedWeeks} goal
-					weeks across your history
-				</p>
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Sessions</small>
+						<b>{prior.length}</b>
+						<span>{Math.round(minutes)} total min</span>
+					</div>
+					<div className="kpi-card">
+						<small>Density</small>
+						<b>{density}</b>
+						<span>sets / hour</span>
+					</div>
+					<div className="kpi-card">
+						<small>New Records</small>
+						<b>{totalWins}</b>
+						<span>{stats.completedWeeks} goal wks total</span>
+					</div>
+					<div className="kpi-card">
+						<small>Working Sets</small>
+						<b>{totalWorkSets}</b>
+						<span>trailing 4 weeks</span>
+					</div>
+				</div>
 				{prior.length > 0 && (
-					<p>
-						Latest win · {prior.at(-1)!.session.split_name} · {prior.at(-1)!.work.length} working
-						sets saved.
-					</p>
+					<div className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-zinc-300">
+						Latest: <b className="text-zinc-100">{prior.at(-1)!.session.split_name}</b> ·{' '}
+						{prior.at(-1)!.work.length} working sets saved
+					</div>
 				)}
 			</section>
 			<section className="surface">
@@ -98,23 +125,27 @@ export function Insights({ data }: { data: AthleteData }) {
 							<p>Set a goal inside Equipment during your next session.</p>
 						)}
 						<h3>Rest and reps at {latest.weight_kg} kg</h3>
-						{[0, 60, 120, 180].map((low, i) => {
-							const list = series.filter(
-								(s) => s.actual_rest_sec! >= low && (i === 3 || s.actual_rest_sec! < low + 60)
-							);
-							return (
-								<p key={low}>
-									{low}
-									{i === 3 ? '+' : '–' + (low + 59)} s · {list.length} sets{' '}
-									{list.length
-										? '· ' +
-											(list.reduce((n, s) => n + s.reps, 0) / list.length).toFixed(1) +
-											' avg reps'
-										: ''}
-								</p>
-							);
-						})}
-						<p>
+						<div className="space-y-2 mt-2">
+							{restBuckets.map((b) => (
+								<div key={b.label} className="space-y-1 text-xs">
+									<div className="flex items-center justify-between tabular-nums">
+										<span className="font-semibold text-zinc-200">{b.label}</span>
+										<span className="text-zinc-400">
+											{b.count} sets{b.count > 0 ? ` · ${b.avgReps} avg reps` : ''}
+										</span>
+									</div>
+									<div className="zone-bar">
+										<span
+											style={{
+												width: `${(b.count / maxBucketSets) * 100}%`,
+												background: 'var(--accent)',
+											}}
+										/>
+									</div>
+								</div>
+							))}
+						</div>
+						<p className="mt-2">
 							Observed rest is time between logged completions and can include lifting time.
 							Differences don’t establish cause.
 						</p>

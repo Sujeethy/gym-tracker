@@ -1,6 +1,8 @@
 import { useEffect, lazy, Suspense, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+	Activity,
+	AlertTriangle,
 	ArrowRight,
 	CalendarDays,
 	Check,
@@ -17,7 +19,13 @@ import {
 	Timer,
 } from 'lucide-react';
 import { previewLift } from '../../lib/coach';
-import { gear } from '../../lib/athlete';
+import { gear, monday as mondayOf } from '../../lib/athlete';
+import {
+	computeMesocycleState,
+	computeReadiness,
+	diagnosePlateaus,
+} from '../../lib/coachingEngine';
+import { computeWeightTrendEWMA } from '../../lib/nutritionCoach';
 import { useAthlete, updateProfile } from '../../hooks/useAthlete';
 import { RankCard } from '../athlete/Rewards';
 import { Planner, useToday } from './Planner';
@@ -31,47 +39,112 @@ import { buildMyProgramSeed } from '../../lib/myProgramSeed';
 import { dayKey, weightTrend } from '../../lib/training';
 import type { Split, SplitExercise } from '../../types/domain';
 import { CheckForm, PlateTool, Sheet } from './Tools';
+import { ScreenSkeleton } from '../common/Skeleton';
 
 function WeightChart({ rows }: { rows: { kg: number; day: string }[] }) {
-	const recent = rows.slice(-28);
+	const ewma = useMemo(
+		() =>
+			computeWeightTrendEWMA(
+				rows.map((r) => ({
+					id: r.day,
+					user_id: '',
+					day: r.day,
+					kg: r.kg,
+					waist_cm: null,
+					protein_g: null,
+					calories: null,
+					sleep_hours: null,
+				}))
+			),
+		[rows]
+	);
+	const recent = ewma.points.slice(-28);
 	if (recent.length < 2) return null;
-	const weights = recent.map((r) => r.kg);
-	const low = Math.min(...weights);
-	const high = Math.max(...weights);
+	const vals = recent.flatMap((r) => [r.scaleKg, r.trendKg]);
+	const low = Math.min(...vals);
+	const high = Math.max(...vals);
 	const start = Date.parse(recent[0].day);
-	const duration = Date.parse(recent[recent.length - 1].day) - start;
+	const duration = Math.max(86400000, Date.parse(recent[recent.length - 1].day) - start);
+	const toY = (v: number) => (high === low ? 35 : 63 - (56 * (v - low)) / (high - low));
 	const points = recent.map((r) => ({
 		x: 5 + (290 * (Date.parse(r.day) - start)) / duration,
-		y: high === low ? 35 : 63 - (56 * (r.kg - low)) / (high - low),
+		sy: toY(r.scaleKg),
+		ty: toY(r.trendKg),
 		...r,
 	}));
 	return (
 		<figure className="mb-4">
 			<svg
-				viewBox="0 0 300 70"
+				viewBox="0 0 300 72"
 				role="img"
-				aria-label={'Last ' + points.length + ' weigh-ins, ' + low + ' to ' + high + ' kilograms'}
+				aria-label={'Last ' + points.length + ' weigh-ins, ' + low.toFixed(1) + ' to ' + high.toFixed(1) + ' kilograms'}
 			>
 				<path d="M5 7H295 M5 35H295 M5 63H295" stroke="#363541" strokeDasharray="4 4" />
-				<polyline
-					points={points.map((p) => p.x + ',' + p.y).join(' ')}
-					fill="none"
-					stroke="var(--accent)"
-					strokeWidth="2"
-				/>
 				{points.map((p) => (
-					<circle key={p.day} cx={p.x} cy={p.y} r="3" fill="var(--accent)">
+					<circle key={p.day} cx={p.x} cy={p.sy} r="2.7" fill="#a1a1b5" opacity="0.7">
 						<title>
-							{p.day} · {p.kg} kg
+							{p.day} · Scale {p.scaleKg} kg · Trend {p.trendKg} kg
 						</title>
 					</circle>
 				))}
+				<polyline
+					points={points.map((p) => p.x.toFixed(1) + ',' + p.ty.toFixed(1)).join(' ')}
+					fill="none"
+					stroke="var(--accent)"
+					strokeWidth="2.4"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+				/>
 			</svg>
-			<figcaption className="line text-xs text-zinc-400">
+			<figcaption className="line text-[11px] text-zinc-400">
 				<span>{points[0].day}</span>
-				{points[points.length - 1].day}
+				<span className="inline-flex items-center gap-2">
+					<span className="inline-flex items-center gap-1">
+						<i className="w-2 h-2 rounded-full bg-zinc-400 inline-block" /> Scale
+					</span>
+					<span className="inline-flex items-center gap-1">
+						<i className="w-3 h-0.5 bg-[var(--accent)] inline-block rounded" /> Trend
+					</span>
+				</span>
+				<span>{points[points.length - 1].day}</span>
 			</figcaption>
 		</figure>
+	);
+}
+
+function ReadinessRing({ score, tier }: { score: number; tier: string }) {
+	const r = 24;
+	const c = 2 * Math.PI * r;
+	const pct = Math.max(0, Math.min(100, score));
+	const color =
+		tier === 'Prime'
+			? 'var(--ok)'
+			: tier === 'Ready'
+				? 'var(--accent)'
+				: tier === 'Moderate'
+					? 'var(--warn)'
+					: 'var(--danger)';
+	return (
+		<div className="relative w-16 h-16 shrink-0 flex items-center justify-center" aria-label={`Readiness ${score} out of 100`}>
+			<svg viewBox="0 0 60 60" className="w-16 h-16 -rotate-90">
+				<circle cx="30" cy="30" r={r} fill="none" stroke="var(--edge)" strokeWidth="5.5" />
+				<circle
+					cx="30"
+					cy="30"
+					r={r}
+					fill="none"
+					stroke={color}
+					strokeWidth="5.5"
+					strokeLinecap="round"
+					strokeDasharray={c}
+					strokeDashoffset={c * (1 - pct / 100)}
+				/>
+			</svg>
+			<div className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums">
+				<b className="text-base font-extrabold text-zinc-50">{score}</b>
+				<span className="text-[9px] uppercase tracking-wider text-zinc-400 mt-0.5">Rdy</span>
+			</div>
+		</div>
 	);
 }
 
@@ -131,14 +204,25 @@ export function Dashboard({
 			showDiet(false);
 			window.scrollTo(0, 0);
 		};
+		const backSubview = (e: Event) => {
+			if (diet) {
+				e.preventDefault();
+				showDiet(false);
+				window.scrollTo(0, 0);
+			}
+		};
 		window.addEventListener('ironlog:home', home);
+		window.addEventListener('ironlog:back-subview', backSubview);
 		return () => {
 			window.removeEventListener('hashchange', open);
 			window.removeEventListener('ironlog:home', home);
+			window.removeEventListener('ironlog:back-subview', backSubview);
 		};
-	}, []);
+	}, [diet]);
 	const [selected, select] = useState<string>();
-	const [modal, show] = useState<'calendar' | 'check' | 'plan' | 'weekly' | 'goal' | null>(null);
+	const [modal, show] = useState<
+		'calendar' | 'check' | 'plan' | 'weekly' | 'goal' | 'readiness' | null
+	>(null);
 	const [offset, week] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
@@ -152,7 +236,11 @@ export function Dashboard({
 	});
 	const goal = p.goal ?? localGoal;
 	const today = useToday();
-	const [calendarDay, setCalendarDay] = useState(dayKey(today));
+	const todayStr = dayKey(today);
+	const [rEnergy, setREnergy] = useState<number>(p.diary?.[todayStr]?.energy || 4);
+	const [rSoreness, setRSoreness] = useState<number>(p.diary?.[todayStr]?.soreness || 2);
+	const [rJoints, setRJoints] = useState<number>(p.diary?.[todayStr]?.joints ?? 4);
+	const [calendarDay, setCalendarDay] = useState(todayStr);
 	const key = scheduleKey(userId);
 	const schedule = useLiveQuery(
 		async () => JSON.parse((await db.appMeta.get(key))?.value ?? '{}') as Schedule,
@@ -175,7 +263,7 @@ export function Dashboard({
 	const completed =
 		scheduled &&
 		sessions.some(
-			(s) => s.split_id === scheduled.id && dayKey(new Date(s.started_at)) === dayKey(today)
+			(s) => s.split_id === scheduled.id && dayKey(new Date(s.started_at)) === todayStr
 		);
 	const previousIds = new Set(
 		sessions.filter((s) => days.includes(dayKey(new Date(s.started_at), 7))).map((s) => s.id)
@@ -186,8 +274,21 @@ export function Dashboard({
 	const [budget, setBudget] = useState(0);
 	const priority = priorityState(p, sets);
 	const full = prioritize(list(next), priority?.active);
-	const widgets = p.widgets || ['Rank', 'Briefing'];
+	const widgets = p.widgets || ['Briefing'];
 	const latestWin = stats.wins.at(-1);
+	const readiness = useMemo(
+		() => computeReadiness(sessions, sets, rows, p, today),
+		[sessions, sets, rows, p, today]
+	);
+	const mesocycle = useMemo(
+		() => computeMesocycleState(p, today, readiness),
+		[p, today, readiness]
+	);
+	const plateaus = useMemo(
+		() => diagnosePlateaus(sessions, sets, p, today),
+		[sessions, sets, p, today]
+	);
+	const ewma = useMemo(() => computeWeightTrendEWMA(rows), [rows]);
 	const pinned = full.filter((e) => gear(p, e.name).pinned || e.name === priority?.active);
 	const cost = (e: SplitExercise) => e.target_sets * (35 + e.target_rest_sec);
 	let available = budget * 60 - pinned.reduce((n, e) => n + cost(e), 0);
@@ -230,13 +331,14 @@ export function Dashboard({
 	};
 	if (diet && !p.privacy)
 		return (
-			<Suspense fallback={<p>Loading meal plan…</p>}>
+			<Suspense fallback={<ScreenSkeleton label="Loading nutrition coach…" />}>
 				<Nutrition
 					key={userId}
 					p={p}
 					uid={userId}
 					rows={rows}
 					today={today}
+					sync={sync}
 					close={() => {
 						showDiet(false);
 						window.scrollTo(0, 0);
@@ -248,6 +350,14 @@ export function Dashboard({
 		showDiet(true);
 		window.scrollTo(0, 0);
 	};
+	const tierBadgeColor =
+		readiness.tier === 'Prime'
+			? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+			: readiness.tier === 'Ready'
+				? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+				: readiness.tier === 'Moderate'
+					? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+					: 'bg-red-500/15 text-red-300 border-red-500/30';
 	return (
 		<div className="dashboard">
 			<div className="line heading">
@@ -270,41 +380,109 @@ export function Dashboard({
 			</div>
 			{widgets.includes('Rank') && <RankCard p={p} stats={stats} open={onAthlete} />}
 			{widgets.some((k) => k !== 'Rank') && (
-				<div className="home-brief">
-					{widgets.includes('Briefing') && (
-						<div>
-							<b>{p.privacy || !p.name ? 'Today' : p.name}</b> ·{' '}
-							{!scheduled
-								? 'Recovery day. Your next workout is ready.'
-								: completed
-									? 'Workout saved. Review your records in Athlete.'
-									: (pinned.length ? pinned[0]?.name : full[0]?.name) || 'Review your plan'}
-							{scheduled && !completed && full.length
-								? ' · ' + Math.ceil(full.reduce((n, e) => n + cost(e), 0) / 60) + ' min planned'
-								: ''}
+				<section className="coach-card" aria-label="Today's Coaching Brief">
+					<div className="flex items-center gap-3.5">
+						<ReadinessRing score={readiness.score} tier={readiness.tier} />
+						<div className="min-w-0 flex-1 space-y-1.5">
+							<div className="flex flex-wrap items-center gap-1.5">
+								<span
+									className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${tierBadgeColor}`}
+								>
+									{readiness.tier}
+								</span>
+								<span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-950 border border-zinc-800 text-zinc-200">
+									{mesocycle.label}
+								</span>
+								{plateaus.length > 0 && (
+									<span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300">
+										{plateaus.length} stalled lift{plateaus.length === 1 ? '' : 's'}
+									</span>
+								)}
+							</div>
+							<p className="text-xs leading-relaxed text-zinc-200">
+								{mesocycle.isDeload ? mesocycle.guidance : readiness.guidance}
+							</p>
+							{readiness.drivers.length > 0 && (
+								<div className="flex flex-wrap gap-1.5 pt-0.5">
+									{readiness.drivers.slice(0, 3).map((d) => (
+										<span
+											key={d}
+											className="px-2 py-0.5 rounded-md bg-zinc-950/70 border border-zinc-800 text-[10px] text-zinc-400"
+										>
+											{d}
+										</span>
+									))}
+								</div>
+							)}
+						</div>
+					</div>
+					{mesocycle.fatigueDeload && (
+						<div className="rounded-xl bg-amber-950/40 border border-amber-500/35 px-3 py-2 flex items-start gap-2 text-xs text-amber-200">
+							<AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+							<div>
+								<b className="text-amber-300">Auto-deload recommended:</b>{' '}
+								{readiness.deloadReason ?? 'Fatigue markers are elevated.'}
+							</div>
 						</div>
 					)}
-					{widgets.includes('Last win') && latestWin && (
-						<div>
-							{latestWin.title} · {latestWin.set.exercise_name} · {latestWin.detail}
+					<div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/70">
+						<div className="text-[11px] text-zinc-400 truncate">
+							{widgets.includes('Last win') && latestWin
+								? `${latestWin.title} · ${latestWin.set.exercise_name}`
+								: widgets.includes('Week')
+									? `${stats.weekCount}/${goal} days · ${stats.streak} goal wks`
+									: scheduled && !completed && full.length
+										? `${Math.ceil(full.reduce((n, e) => n + cost(e), 0) / 60)} min planned · ${p.privacy || !p.name ? 'Ready' : p.name}`
+										: readiness.diaryToday
+											? `Checked in · Energy ${readiness.diaryToday.energy}/5 · Sore ${readiness.diaryToday.soreness}/5`
+											: '5-sec pre-workout check-in unlocks sharper autoregulation'}
 						</div>
-					)}
-					{widgets.includes('Week') && (
-						<div>
-							{stats.weekCount} / {goal} days this week · {stats.streak} goal weeks
+						<div className="flex items-center gap-1.5 shrink-0">
+							{mesocycle.completed && (
+								<button
+									type="button"
+									onClick={() =>
+										void updateProfile(userId, (v) => ({
+											...v,
+											deloadUntil: undefined,
+											block: {
+												start: mondayOf(today),
+												weeks: 5,
+												goal: (v.goal ?? 5) * 5,
+												lift: v.block?.lift || 'V-taper',
+												notes: v.block?.notes || '',
+												light: true,
+												type: v.block?.type ?? 'hypertrophy',
+												deloadWeek: 5,
+											},
+										}))
+									}
+									className="h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-bold inline-flex items-center gap-1 transition"
+								>
+									Start Next Mesocycle
+								</button>
+							)}
+							<button
+								type="button"
+								onClick={() => {
+									setREnergy(p.diary?.[todayStr]?.energy || 4);
+									setRSoreness(p.diary?.[todayStr]?.soreness || 2);
+									setRJoints(p.diary?.[todayStr]?.joints ?? 4);
+									show('readiness');
+								}}
+								className="h-8 px-3 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-100 inline-flex items-center gap-1.5 shrink-0 transition"
+							>
+								<Activity className="w-3.5 h-3.5 text-emerald-400" />
+								{readiness.diaryToday ? 'Update Readiness' : 'Quick Readiness'}
+							</button>
 						</div>
-					)}
-				</div>
+					</div>
+				</section>
 			)}
 			{(unprotected >= 5 ||
 				(p.reminders && stats.wins.some((w) => !backup || w.set.completed_at > backup.value))) && (
 				<button className="link mb-4" onClick={review}>
 					{unprotected} sessions since last backup export · Back up now
-				</button>
-			)}
-			{sessions.length > 0 && (
-				<button className="link mb-3" onClick={review}>
-					Previous sessions · Edit &amp; export ↗
 				</button>
 			)}
 			<div className="board">
@@ -380,7 +558,7 @@ export function Dashboard({
 						</button>
 					)}
 					{modal === 'weekly' && !p.privacy && (
-						<Suspense fallback={<p>Opening review…</p>}>
+						<Suspense fallback={<ScreenSkeleton label="Opening review…" />}>
 							<WeeklyReview
 								uid={userId}
 								today={today}
@@ -518,27 +696,41 @@ export function Dashboard({
 								</strong>
 								<small> · {dayLabel(latest.day)}</small>
 								<p>
-									7-day average {trend.current?.toFixed(2) ?? '—'} kg{' '}
-									{trend.change !== null &&
-										' · ' +
-											(trend.change > 0 ? '+' : '') +
-											trend.change.toFixed(2) +
-											' kg vs prior week'}
+									Trend {ewma.latestTrendKg?.toFixed(2) ?? trend.current?.toFixed(2) ?? '—'} kg
+									{ewma.weeklyRatePct !== null
+										? ` · ${ewma.weeklyRatePct >= 0 ? '+' : ''}${ewma.weeklyRatePct}%/wk`
+										: trend.change !== null
+											? ' · ' +
+												(trend.change > 0 ? '+' : '') +
+												trend.change.toFixed(2) +
+												' kg vs prior week'
+											: ''}
 								</p>
 								<WeightChart rows={rows} />
 								<details>
 									<summary>Check-in history</summary>
-									{rows
-										.slice()
-										.reverse()
-										.map((r) => (
-											<p key={r.day}>
-												{r.day} · {r.kg} kg{r.waist_cm != null && ' · ' + r.waist_cm + ' cm'}
-												{r.protein_g != null && ' · ' + r.protein_g + ' g protein'}
-												{r.calories != null && ' · ' + r.calories + ' kcal'}
-												{r.sleep_hours != null && ' · ' + r.sleep_hours + ' h sleep'}
-											</p>
-										))}
+									<div className="mt-2 space-y-1.5">
+										{rows
+											.slice()
+											.reverse()
+											.map((r) => (
+												<div
+													key={r.day}
+													className="rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
+												>
+													<div className="min-w-0">
+														<b className="text-zinc-100 block">{r.day}</b>
+														<div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
+															{r.waist_cm != null && <span>Waist {r.waist_cm} cm</span>}
+															{r.protein_g != null && <span>{r.protein_g} g P</span>}
+															{r.calories != null && <span>{r.calories} kcal</span>}
+															{r.sleep_hours != null && <span>{r.sleep_hours} h sleep</span>}
+														</div>
+													</div>
+													<strong className="text-zinc-50 shrink-0 text-sm">{r.kg} kg</strong>
+												</div>
+											))}
+									</div>
 								</details>
 							</>
 						) : (
@@ -591,7 +783,86 @@ export function Dashboard({
 					}}
 				/>
 			)}
-			{modal === 'check' && <CheckForm rows={rows} userId={userId} close={close} sync={sync} />}
+			{modal === 'check' && (
+				<CheckForm rows={rows} userId={userId} p={p} close={close} sync={sync} />
+			)}
+			{modal === 'readiness' && (
+				<Sheet title="Pre-workout check-in" close={close}>
+					<div className="space-y-4">
+						<p className="text-xs text-zinc-400">
+							Quick 3-tap check-in for {todayStr}. Updates today’s readiness score and
+							autoregulation.
+						</p>
+						{[
+							{
+								label: 'Energy',
+								hint: '1 drained → 5 primed',
+								value: rEnergy,
+								set: setREnergy,
+							},
+							{
+								label: 'Soreness',
+								hint: '1 fresh → 5 wrecked',
+								value: rSoreness,
+								set: setRSoreness,
+							},
+							{
+								label: 'Joints',
+								hint: '1 painful → 5 great',
+								value: rJoints,
+								set: setRJoints,
+							},
+						].map((item) => (
+							<div key={item.label} className="space-y-1.5">
+								<div className="flex items-center justify-between text-xs">
+									<b className="text-zinc-100">{item.label}</b>
+									<span className="text-zinc-500">{item.hint}</span>
+								</div>
+								<div className="grid grid-cols-5 gap-2">
+									{[1, 2, 3, 4, 5].map((n) => (
+										<button
+											key={n}
+											type="button"
+											aria-pressed={item.value === n}
+											onClick={() => item.set(n)}
+											className={`h-11 rounded-xl border text-sm font-bold transition ${
+												item.value === n
+													? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+													: 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+											}`}
+										>
+											{n}
+										</button>
+									))}
+								</div>
+							</div>
+						))}
+						<button
+							type="button"
+							className="cta w-full"
+							onClick={async () => {
+								await updateProfile(userId, (v) => ({
+									...v,
+									diary: {
+										...v.diary,
+										[todayStr]: {
+											energy: rEnergy,
+											soreness: rSoreness,
+											motivation: v.diary?.[todayStr]?.motivation ?? 4,
+											joints: rJoints,
+											note: v.diary?.[todayStr]?.note ?? '',
+										},
+									},
+								}));
+								close();
+							}}
+						>
+							<Activity size={17} />
+							Save check-in
+						</button>
+					</div>
+				</Sheet>
+			)}
 			{modal === 'goal' && (
 				<Sheet title="Weekly workout goal" close={close}>
 					<label>
@@ -615,12 +886,19 @@ export function Dashboard({
 			)}
 			{modal === 'plan' && (
 				<Sheet title={title(next)} close={close}>
-					{sessions.find((s) => s.split_id === next.id) && (
-						<p className="fine mb-3">
-							Last session ·{' '}
-							{dayLabel(dayKey(new Date(sessions.find((s) => s.split_id === next.id)!.started_at)))}
-						</p>
-					)}
+					<div className="flex flex-wrap items-center gap-2 mb-3">
+						{sessions.find((s) => s.split_id === next.id) && (
+							<span className="fine">
+								Last session ·{' '}
+								{dayLabel(
+									dayKey(new Date(sessions.find((s) => s.split_id === next.id)!.started_at))
+								)}
+							</span>
+						)}
+						<span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-950 border border-zinc-800 text-zinc-200">
+							Target {mesocycle.targetRir} RIR{mesocycle.isDeload ? ' · Deload' : ''}
+						</span>
+					</div>
 					<div className="switcher">
 						{[0, 20, 30, 45].map((n) => (
 							<button key={n} aria-pressed={budget === n} onClick={() => setBudget(n)}>
@@ -637,7 +915,11 @@ export function Dashboard({
 							<div>
 								<b>{e.name}</b>
 								{(() => {
-									const { past, goal } = previewLift(e, sets, p, today, userId);
+									const { past, goal } = previewLift(e, sets, p, today, userId, {
+										targetRir: mesocycle.targetRir,
+										isDeload: mesocycle.isDeload,
+										readinessScore: readiness.score,
+									});
 									const prior = past.reverse();
 									return prior.length ? (
 										<p className="fine">
@@ -647,7 +929,8 @@ export function Dashboard({
 												.reverse()
 												.map((s) => s.weight_kg + '×' + s.reps)
 												.join(' / ')}
-											{goal && ' · Try ' + goal.w + '×' + goal.r}
+											{goal &&
+												` · Try ${goal.w}×${goal.r} @ ${mesocycle.targetRir} RIR`}
 										</p>
 									) : null;
 								})()}

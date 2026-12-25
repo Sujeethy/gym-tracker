@@ -120,24 +120,47 @@ export function Target({
 	history,
 	step,
 	apply,
+	onApplyAll,
 	light,
+	options,
 }: {
 	exercise: ActiveExerciseDraft;
 	p: Profile;
 	history: WorkoutSet[];
 	step: number;
 	apply: (id: string, w: number, r: number) => void;
+	onApplyAll?: (updates: { id: string; weightKg: number; reps: number }[]) => void;
 	light: boolean;
+	options?: { targetRir?: number; isDeload?: boolean; readinessScore?: number };
 }) {
-	const suggestion = prescription(ex, [...history].reverse(), p, step, light, new Date()).find(
+	const plans = prescription(ex, [...history].reverse(), p, step, light, new Date(), options);
+	const suggestion = plans.find(
 		(r) => r.apply && r.last && (r.weight !== r.last.weight_kg || r.reps !== r.last.reps)
 	);
+	const allPendingUpdates = plans
+		.map((r) => {
+			const s = ex.sets[r.index];
+			if (
+				!r.apply ||
+				!r.last ||
+				!s ||
+				s.completed ||
+				(s.kind && s.kind !== 'Working') ||
+				(s.side && s.side !== 'Both')
+			)
+				return null;
+			if (s.weightKg === r.weight && s.reps === r.reps) return null;
+			return { id: s.id, weightKg: r.weight, reps: r.reps };
+		})
+		.filter((u): u is { id: string; weightKg: number; reps: number } => u !== null);
+
 	if (!suggestion) return null;
 	const goal = {
 		w: suggestion.weight,
 		r: suggestion.reps,
 		why: suggestion.why,
 		number: ex.sets[suggestion.index].setNumber,
+		targetRir: options?.targetRir,
 	};
 	const set = ex.sets.find((s) => s.setNumber === goal.number);
 	if (
@@ -147,19 +170,38 @@ export function Target({
 		(set.side && set.side !== 'Both')
 	)
 		return null;
+	const loaded = set.weightKg === goal.w && set.reps === goal.r;
 	return (
-		<div className="inset text-xs">
-			<b>
-				Optional · Set {goal.number} · {goal.w} kg × {goal.r}
-			</b>
-			<p className="fine">{goal.why}</p>
-			{set.weightKg !== goal.w || set.reps !== goal.r ? (
-				<button className="link" onClick={() => apply(set.id, goal.w, goal.r)}>
-					Use for this set
-				</button>
-			) : (
-				<span>Target loaded</span>
-			)}
+		<div className="rounded-xl bg-emerald-950/35 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+			<div className="min-w-0">
+				<b className="text-emerald-300 tabular-nums">
+					Goal · Set {goal.number}: {goal.w} kg × {goal.r}
+					{goal.targetRir != null ? ` @ ${goal.targetRir} RIR` : ''}
+				</b>
+				<p className="text-[11px] text-zinc-400 truncate">{goal.why}</p>
+			</div>
+			<div className="flex items-center gap-1.5 shrink-0">
+				{!loaded ? (
+					<button
+						type="button"
+						onClick={() => apply(set.id, goal.w, goal.r)}
+						className="h-7 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-bold active:scale-95 transition"
+					>
+						Apply
+					</button>
+				) : (
+					<span className="text-[11px] font-semibold text-emerald-400">Loaded</span>
+				)}
+				{onApplyAll && allPendingUpdates.length > 1 && (
+					<button
+						type="button"
+						onClick={() => onApplyAll(allPendingUpdates)}
+						className="h-7 px-2.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold active:scale-95 transition"
+					>
+						Apply all ({allPendingUpdates.length})
+					</button>
+				)}
+			</div>
 		</div>
 	);
 }

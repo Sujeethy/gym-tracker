@@ -7,6 +7,7 @@ import { seal, unseal, saveFile } from '../../lib/vault';
 import { resizeImage } from '../workout/Coach';
 import { Body } from './Body';
 import { Share } from './Rewards';
+import { appConfirm } from '../common/DialogHost';
 const measures = ['Shoulders', 'Chest', 'Waist', 'Arm', 'Thigh', 'Calf'];
 const ratios = (v: Record<string, number>) =>
 	v.Shoulders && v.Waist ? (v.Shoulders / v.Waist).toFixed(2) : '—';
@@ -244,7 +245,16 @@ export function Photos({ data }: { data: AthleteData }) {
 		}
 		if (rows.some((r) => label(r.key) === date))
 			return msg('This pose already exists for this date.');
-		if (!secure && !confirm('Save an unencrypted photo in this browser?')) return;
+		if (
+			!secure &&
+			!(await appConfirm({
+				title: 'Save unencrypted photo?',
+				description: 'This photo will be stored unencrypted in this device’s local storage.',
+				confirmLabel: 'Save Photo',
+				destructive: false,
+			}))
+		)
+			return;
 		try {
 			const src = await resizeImage(file),
 				key = prefix + date + ':' + pose;
@@ -386,7 +396,13 @@ export function Photos({ data }: { data: AthleteData }) {
 						<button
 							className="link"
 							onClick={async () => {
-								if (confirm('Permanently remove ' + label(current.key) + ' ' + pose + ' photo?')) {
+								if (
+									await appConfirm({
+										title: 'Delete progress photo?',
+										description: `Permanently remove the ${label(current.key)} ${pose} photo from this device?`,
+										confirmLabel: 'Delete Photo',
+									})
+								) {
 									await db.appMeta.delete(current.key);
 									unlock({});
 								}
@@ -478,11 +494,15 @@ export function Photos({ data }: { data: AthleteData }) {
 				<summary>Protect photos</summary>
 				<button
 					className="secondary"
-					onClick={() => {
+					onClick={async () => {
 						if (
-							confirm(
-								'Encrypt all existing unencrypted physique photos? Losing this passphrase will make these photos inaccessible.'
-							)
+							await appConfirm({
+								title: 'Encrypt existing photos?',
+								description:
+									'Encrypt all existing unencrypted physique photos? Losing this passphrase will make these photos inaccessible.',
+								confirmLabel: 'Encrypt All',
+								destructive: false,
+							})
 						)
 							void protect();
 					}}
@@ -525,7 +545,14 @@ export function Photos({ data }: { data: AthleteData }) {
 								)
 									throw Error();
 								const add = list.filter((r) => !media.some((m) => m.key === r.key));
-								if (confirm('Add ' + add.length + ' missing photos? Existing photos stay.')) {
+								if (
+									await appConfirm({
+										title: `Merge ${add.length} missing photo${add.length === 1 ? '' : 's'}?`,
+										description: 'Existing photos on this device will stay untouched.',
+										confirmLabel: 'Merge Photos',
+										destructive: false,
+									})
+								) {
 									await db.transaction('rw', db.appMeta, () => db.appMeta.bulkAdd(add));
 									msg('Archive merged');
 								}

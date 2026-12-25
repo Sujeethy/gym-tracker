@@ -1,5 +1,6 @@
 import { type Profile, type Muscle, muscles, group, gear, mapping } from './athlete';
 import type { WorkoutSet, WorkoutSession } from '../types/domain';
+import { estimate1RM } from './progress';
 import { dayKey } from './training';
 
 export function muscleReport(
@@ -55,13 +56,15 @@ export function muscleReport(
 		const [muscle] = JSON.parse(key) as [Muscle, string];
 		const row = rows.find((r) => r.name === muscle)!;
 		const best = new Map<string, WorkoutSet>();
-		// Compare identical loads or reps, never kilograms across machines.
 		for (const s of list) {
 			const old = best.get(s.session_id);
+			const sRm = estimate1RM(s.weight_kg, s.reps);
+			const oldRm = old ? estimate1RM(old.weight_kg, old.reps) : -1;
 			if (
 				!old ||
-				s.weight_kg > old.weight_kg ||
-				(s.weight_kg === old.weight_kg && s.reps > old.reps)
+				sRm > oldRm ||
+				(sRm === oldRm &&
+					(s.weight_kg > old.weight_kg || (s.weight_kg === old.weight_kg && s.reps > old.reps)))
 			)
 				best.set(s.session_id, s);
 		}
@@ -70,13 +73,26 @@ export function muscleReport(
 		);
 		const latest = attempts[0],
 			previous = attempts[1];
+		const latestRm = estimate1RM(latest.weight_kg, latest.reps);
+		const prevRm = previous ? estimate1RM(previous.weight_kg, previous.reps) : 0;
 		const delta = !previous
 			? null
 			: latest.weight_kg === previous.weight_kg
 				? 100 * (latest.reps / previous.reps - 1)
 				: latest.reps === previous.reps && previous.weight_kg > 0
 					? 100 * (latest.weight_kg / previous.weight_kg - 1)
-					: null;
+					: latest.weight_kg > 0 && previous.weight_kg > 0 && prevRm > 0
+						? 100 * (latestRm / prevRm - 1)
+						: null;
+		const recent3 = attempts.slice(0, 3);
+		const flat =
+			recent3.length >= 3 &&
+			((recent3.every((a) => a.reps === latest.reps && a.weight_kg === latest.weight_kg)) ||
+				(latest.weight_kg > 0 &&
+					recent3[2].weight_kg > 0 &&
+					estimate1RM(recent3[2].weight_kg, recent3[2].reps) > 0 &&
+					Math.max(...recent3.map((a) => estimate1RM(a.weight_kg, a.reps))) <=
+						estimate1RM(recent3[2].weight_kg, recent3[2].reps) * 1.005));
 		row.lifts.push({
 			name: latest.exercise_name,
 			key,
@@ -84,11 +100,7 @@ export function muscleReport(
 			previous,
 			latest,
 			delta,
-			flat:
-				attempts.length >= 3 &&
-				attempts
-					.slice(0, 3)
-					.every((a) => a.reps === latest.reps && a.weight_kg === latest.weight_kg),
+			flat,
 		});
 	}
 	return {
@@ -108,6 +120,7 @@ export function muscleReport(
 							: 'Steady';
 			return {
 				...r,
+				effectiveSets: +(r.direct + r.support * 0.5).toFixed(1),
 				up,
 				down,
 				status,

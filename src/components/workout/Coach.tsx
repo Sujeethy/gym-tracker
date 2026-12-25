@@ -7,6 +7,7 @@ import type { ActiveWorkoutSession as Draft, WorkoutSet } from '../../types/doma
 import { useLiveQuery } from 'dexie-react-hooks';
 import { plates } from '../../lib/training';
 import { updateProfile } from '../../hooks/useAthlete';
+import { appConfirm } from '../common/DialogHost';
 
 export async function resizeImage(file: File) {
 	const img = await createImageBitmap(file);
@@ -32,8 +33,15 @@ export function Machine({ p, name, uid }: { p: Profile; name: string; uid: strin
 					<button
 						type="button"
 						className="link"
-						onClick={() => {
-							if (confirm('Remove this equipment photo?')) void db.appMeta.delete(key);
+						onClick={async () => {
+							if (
+								await appConfirm({
+									title: 'Remove equipment photo?',
+									description: 'This saved setup photo will be removed from this device.',
+									confirmLabel: 'Remove',
+								})
+							)
+								void db.appMeta.delete(key);
 						}}
 					>
 						Remove photo
@@ -158,6 +166,7 @@ export function Coach({
 	undo,
 	focus,
 	swap,
+	coachingOptions,
 }: {
 	session: Draft;
 	p: Profile;
@@ -169,6 +178,7 @@ export function Coach({
 	undo: (s: { before: Draft; after: Draft } | null) => void;
 	focus: (v: string | null) => void;
 	swap: (id: string, name: string, reason: 'busy', perm: boolean) => Promise<void>;
+	coachingOptions?: { targetRir?: number; isDeload?: boolean; readinessScore?: number };
 }) {
 	const [panel, open] = useState(''),
 		[mins, time] = useState(15),
@@ -178,8 +188,8 @@ export function Coach({
 		next = ex?.sets.find((v) => !v.completed),
 		last = ex?.sets.filter((v) => v.completed).at(-1);
 	const plans = useMemo(
-		() => lifts.map((e) => prescription(e, history, p, step, light, today)),
-		[lifts, history, p, step, light, today.getTime()]
+		() => lifts.map((e) => prescription(e, history, p, step, light, today, coachingOptions)),
+		[lifts, history, p, step, light, today.getTime(), coachingOptions?.targetRir, coachingOptions?.isDeload, coachingOptions?.readinessScore]
 	);
 	const upcoming = plans[lifts.findIndex((e) => e.id === current)]?.find(
 		(r) => r.index === ex?.sets.indexOf(next!)
@@ -295,18 +305,35 @@ export function Coach({
 								{lifts.map((lift, i) => (
 									<details key={lift.id} open={lift.id === current}>
 										<summary>{lift.exerciseName}</summary>
-										{plans[i].map((r) => (
-											<p key={r.index}>
-												#{r.index + 1} ·{' '}
-												{r.last ? r.last.weight_kg + ' × ' + r.last.reps + ' → ' : ''}
-												{lift.sets[r.index].completed
-													? 'Logged'
-													: r.apply
-														? r.weight + ' × ' + r.reps
-														: 'Keep entry'}{' '}
-												· {r.why} · {r.count} sessions
-											</p>
-										))}
+										<div className="space-y-1.5 pt-2">
+											{plans[i].map((r) => (
+												<div
+													key={r.index}
+													className="rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
+												>
+													<div className="min-w-0">
+														<b className="text-zinc-100 block">
+															Set {r.index + 1}{' '}
+															{r.last && (
+																<span className="font-normal text-zinc-400">
+																	(last {r.last.weight_kg}×{r.last.reps})
+																</span>
+															)}
+														</b>
+														<span className="text-[11px] text-zinc-500">
+															{r.why} · {r.count} sessions
+														</span>
+													</div>
+													<span className="font-bold text-emerald-300 shrink-0">
+														{lift.sets[r.index].completed
+															? 'Logged'
+															: r.apply
+																? `${r.weight}×${r.reps}`
+																: 'Keep'}
+													</span>
+												</div>
+											))}
+										</div>
 									</details>
 								))}
 								<p>

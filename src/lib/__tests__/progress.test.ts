@@ -130,4 +130,71 @@ describe('progress', () => {
 		expect(crunch.trend).toBe('up');
 		expect(crunch.deltaReps).toBe(5);
 	});
+
+	it('reports upward trend when lower weight yields a higher estimated 1RM', () => {
+		const sessions: WorkoutSession[] = [
+			{
+				id: 's1',
+				user_id: 'u1',
+				split_id: 'sp1',
+				split_name: 'Push',
+				started_at: '2026-12-01T10:00:00Z',
+				ended_at: '2026-12-01T11:00:00Z',
+				total_duration_sec: 3600,
+				total_rest_drift_sec: 0,
+				session_note: '',
+				synced_at: null,
+			},
+			{
+				id: 's2',
+				user_id: 'u1',
+				split_id: 'sp1',
+				split_name: 'Push',
+				started_at: '2026-12-08T10:00:00Z',
+				ended_at: '2026-12-08T11:00:00Z',
+				total_duration_sec: 3600,
+				total_rest_drift_sec: 0,
+				session_note: '',
+				synced_at: null,
+			},
+		];
+		const sets: WorkoutSet[] = [
+			{
+				id: 'w1',
+				user_id: 'u1',
+				session_id: 's1',
+				exercise_name: 'Bench Press',
+				set_number: 1,
+				weight_kg: 100,
+				reps: 5, // e1RM = 116.7
+				rir: 1,
+				target_rest_sec: 180,
+				actual_rest_sec: 180,
+				swapped_for: null,
+				swap_reason: null,
+				note: null,
+				completed_at: '2026-12-01T10:15:00Z',
+			},
+			{
+				id: 'w2',
+				user_id: 'u1',
+				session_id: 's2',
+				exercise_name: 'Bench Press',
+				set_number: 1,
+				weight_kg: 95,
+				reps: 8, // e1RM = 120.3
+				rir: 1,
+				target_rest_sec: 180,
+				actual_rest_sec: 180,
+				swapped_for: null,
+				swap_reason: null,
+				note: null,
+				completed_at: '2026-12-08T10:15:00Z',
+			},
+		];
+		const [bench] = buildExerciseProgressList(sessions, sets);
+		expect(bench.trend).toBe('up');
+		expect(bench.deltaWeightKg).toBe(-5);
+		expect(bench.deltaEst1RM).toBeGreaterThan(0);
+	});
 });

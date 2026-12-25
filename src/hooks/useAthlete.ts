@@ -1,21 +1,29 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo } from 'react';
 import { db } from '../lib/db';
-import { career, profileKey, profileSchema, type Profile } from '../lib/athlete';
+import { career, parseProfileSafe, profileKey, type Profile } from '../lib/athlete';
 import { useToday } from '../components/workout/Planner';
+
+function safeParseProfile(raw: string | undefined): Profile {
+	try {
+		return parseProfileSafe(JSON.parse(raw ?? '{}'));
+	} catch {
+		return {};
+	}
+}
+
 export async function updateProfile(uid: string, change: (p: Profile) => Profile) {
 	const key = profileKey(uid);
 	await db.transaction('rw', db.appMeta, async () => {
-		const before = profileSchema.parse(JSON.parse((await db.appMeta.get(key))?.value ?? '{}'));
-		const next = profileSchema.parse(change(before));
+		const before = safeParseProfile((await db.appMeta.get(key))?.value);
+		const next = parseProfileSafe(change(before));
 		await db.appMeta.put({ key, value: JSON.stringify(next) });
 	});
 }
 const defaults: Profile = {};
 export function useProfile(uid: string) {
 	const p = useLiveQuery(
-		async () =>
-			profileSchema.parse(JSON.parse((await db.appMeta.get(profileKey(uid)))?.value ?? '{}')),
+		async () => safeParseProfile((await db.appMeta.get(profileKey(uid)))?.value),
 		[uid]
 	);
 	return p ?? defaults;

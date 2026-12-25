@@ -42,7 +42,16 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 	const muted = !!timer?.muted || silent;
 	const due = began && !session?.pausedAt ? began + sec * 1000 : 0;
 	const id = session?.sessionId;
-	const label = timer?.exerciseName ?? '';
+	const baseName = timer?.exerciseName ?? '';
+	const nextEx =
+		session?.exercises.find(
+			(e) => e.exerciseName === baseName && e.sets.some((s) => !s.completed)
+		) ?? session?.exercises.find((e) => e.sets.some((s) => !s.completed));
+	const nextSet = nextEx?.sets.find((s) => !s.completed);
+	const label =
+		nextEx && nextSet
+			? `Next: ${nextEx.exerciseName} · ${nextSet.weightKg ? `${nextSet.weightKg}kg×${nextSet.reps}` : `${nextSet.reps} reps`}`
+			: baseName;
 
 	const armedDueRef = useRef(0);
 	const wasSyncedRef = useRef(false);

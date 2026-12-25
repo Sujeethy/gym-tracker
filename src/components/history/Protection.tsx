@@ -85,6 +85,7 @@ export function Protection({
 			</p>
 			<p>{storage}</p>
 			<div className="chips">
+				<button onClick={() => void backup('')}>Download device backup (.json)</button>
 				<button onClick={() => show(true)}>Encrypted backup</button>
 				<button onClick={csv}>Export CSV</button>
 				{navigator.storage?.persist && (

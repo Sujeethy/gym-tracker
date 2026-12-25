@@ -63,7 +63,7 @@ describe('Scoped athlete history', () => {
 			).rows.find((r) => r.name === 'Upper chest');
 		expect(read(hit)?.status).toBe('Improving');
 		expect(read({ ...hit, reps: w.reps - 2 })?.status).toBe('Below previous');
-		expect(read({ ...hit, weight_kg: 20 })?.status).toBe('Need history');
+		expect(read({ ...hit, weight_kg: 20 })?.status).toBe('Improving');
 		expect(read(hit, true)?.status).toBe('Need history');
 		expect(setRecord(20, 10, [])).toBeNull();
 	});

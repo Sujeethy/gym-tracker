@@ -3,6 +3,8 @@ import { Calculator, Scale, X } from 'lucide-react';
 import { db } from '../../lib/db';
 import { enqueueMutation } from '../../lib/sync';
 import { dayKey, plates } from '../../lib/training';
+import type { Profile } from '../../lib/athlete';
+import { getDailyLoggedNutrition } from '../../lib/nutritionCoach';
 import type { CheckIn } from '../../types/domain';
 
 export function Sheet({
@@ -98,18 +100,27 @@ const metrics = [
 export function CheckForm({
 	rows,
 	userId,
+	p,
 	close,
 	sync,
 }: {
 	rows: CheckIn[];
 	userId: string;
+	p?: Profile;
 	close: () => void;
 	sync: () => void;
 }) {
 	const today = dayKey(new Date());
 	const [day, setDay] = useState(today);
 	const existing = rows.find((r) => r.day === day);
+	const logged = p ? getDailyLoggedNutrition(day, p, existing ?? null) : null;
 	const [failed, setFailed] = useState(false);
+	const defaultVal = (key: (typeof metrics)[number][0]) => {
+		if (existing?.[key] != null) return existing[key]!;
+		if (key === 'calories' && logged && logged.kcal > 0) return Math.round(logged.kcal);
+		if (key === 'protein_g' && logged && logged.protein > 0) return Math.round(logged.protein);
+		return '';
+	};
 	return (
 		<Sheet title="Daily check-in" close={close}>
 			<form
@@ -161,7 +172,7 @@ export function CheckForm({
 								min={key === 'kg' ? 1 : 0}
 								step={step}
 								max={max}
-								defaultValue={existing?.[key] ?? ''}
+								defaultValue={defaultVal(key)}
 								placeholder={key === 'kg' ? 'Required' : 'Optional'}
 							/>
 						</label>

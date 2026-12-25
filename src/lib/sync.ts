@@ -14,7 +14,7 @@ import type {
 } from '../types/domain';
 
 export interface FlushResult {
-	status: 'synced' | 'offline' | 'db_paused' | 'local_only';
+	status: 'synced' | 'offline' | 'db_paused' | 'sync_error' | 'local_only';
 	syncedCount: number;
 	pendingCount: number;
 	message: string | null;
@@ -126,7 +126,13 @@ export function isPausedOrNetworkError(err: unknown): boolean {
 
 export function formatSyncError(err: unknown): string {
 	if (!err || typeof err !== 'object') return 'Unknown sync error';
-	const e = err as { message?: string; status?: number };
+	const e = err as { message?: string; status?: number; code?: string };
+	if (e.status === 401 || e.status === 403 || e.code === 'PGRST301') {
+		return 'Session expired or access denied. Sign in again to resume cloud sync.';
+	}
+	if (e.code === '42P01' || e.code === 'PGRST205') {
+		return 'Cloud table missing. Run supabase/upgrade.sql once in your Supabase SQL Editor.';
+	}
 	if (e.status === 503 || e.status === 540) {
 		return (
 			'Supabase project appears paused or unavailable (HTTP ' +
@@ -291,7 +297,7 @@ async function runFlush(userId: string | null, isLocalOnly: boolean): Promise<Fl
 			const remaining = await db.syncQueue.count();
 			const offlineOrPaused = isPausedOrNetworkError(err);
 			return {
-				status: !navigator.onLine ? 'offline' : offlineOrPaused ? 'db_paused' : 'db_paused',
+				status: !navigator.onLine ? 'offline' : offlineOrPaused ? 'db_paused' : 'sync_error',
 				syncedCount,
 				pendingCount: remaining,
 				message: msg,
@@ -320,13 +326,15 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 		const pendingIds = new Set(pending.map((p) => `${p.table}:${p.recordId}`));
 
 		const client = supabase;
-		const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
-		async function pages<T>(table: SyncTable, column?: string) {
+		async function pages<T>(table: SyncTable) {
 			const rows: T[] = [];
 			for (;;) {
-				const query = client.from(table).select('*').eq('user_id', userId);
-				if (column) query.gte(column, cutoff);
-				const { data, error } = await query.order('id').range(rows.length, rows.length + 499);
+				const { data, error } = await client
+					.from(table)
+					.select('*')
+					.eq('user_id', userId)
+					.order('id')
+					.range(rows.length, rows.length + 499);
 				if (error) throw error;
 				rows.push(...(data as T[]));
 				if (data.length < 500) return rows;
@@ -335,8 +343,8 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 		const [splits, exercises, sessions, sets, checks, cloudDrafts] = await Promise.all([
 			pages<Split>('splits'),
 			pages<SplitExercise>('split_exercises'),
-			pages<WorkoutSession>('workout_sessions', 'started_at'),
-			pages<WorkoutSet>('workout_sets', 'completed_at'),
+			pages<WorkoutSession>('workout_sessions'),
+			pages<WorkoutSet>('workout_sets'),
 			pages<CheckIn>('check_ins').catch((error) => {
 				// Keep legacy projects usable until the new table is installed.
 				if (error.code === 'PGRST205' || error.code === '42P01') return [];
@@ -412,22 +420,23 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 }
 
 /**
- * Transfers any splits, exercises, sessions, and sets created in Local Only
+ * Transfers any splits, exercises, sessions, sets, and local profile/meta created in Local Only
  * mode (`LOCAL_USER_ID`) to a newly signed-in Supabase user and queues them for sync.
  */
 export async function migrateLocalDataToUser(newUserId: string): Promise<number> {
 	if (!newUserId || newUserId === LOCAL_USER_ID) return 0;
 
-	const [checks, localSplits, localExercises, localSessions, localSets, active] = await Promise.all(
-		[
+	const metaPrefixes = ['athlete:', 'planner:', 'goals:', 'backup:'];
+	const [checks, localSplits, localExercises, localSessions, localSets, active, localMeta] =
+		await Promise.all([
 			db.checkIns.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.splits.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.splitExercises.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.workoutSessions.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.workoutSets.where('user_id').equals(LOCAL_USER_ID).toArray(),
 			db.activeSession.get('current'),
-		]
-	);
+			Promise.all(metaPrefixes.map((p) => db.appMeta.get(p + LOCAL_USER_ID))),
+		]);
 
 	const total =
 		checks.length +
@@ -435,8 +444,9 @@ export async function migrateLocalDataToUser(newUserId: string): Promise<number>
 		localExercises.length +
 		localSessions.length +
 		localSets.length;
+	const hasMeta = localMeta.some(Boolean);
 
-	if (total === 0 && active?.userId !== LOCAL_USER_ID) {
+	if (total === 0 && active?.userId !== LOCAL_USER_ID && !hasMeta) {
 		return 0;
 	}
 
@@ -450,6 +460,7 @@ export async function migrateLocalDataToUser(newUserId: string): Promise<number>
 			db.checkIns,
 			db.activeSession,
 			db.syncQueue,
+			db.appMeta,
 		],
 		async () => {
 			for (const row of checks) {
@@ -486,8 +497,23 @@ export async function migrateLocalDataToUser(newUserId: string): Promise<number>
 			if (active && active.userId === LOCAL_USER_ID) {
 				await db.activeSession.put({ ...active, userId: newUserId });
 			}
+			for (let i = 0; i < metaPrefixes.length; i++) {
+				const row = localMeta[i];
+				if (!row) continue;
+				const destKey = metaPrefixes[i] + newUserId;
+				if (!(await db.appMeta.get(destKey))) {
+					await db.appMeta.put({ key: destKey, value: row.value });
+				}
+			}
 		}
 	);
+
+	if (typeof localStorage !== 'undefined') {
+		const localStep = localStorage.getItem('step:' + LOCAL_USER_ID);
+		if (localStep && !localStorage.getItem('step:' + newUserId)) {
+			localStorage.setItem('step:' + newUserId, localStep);
+		}
+	}
 
 	return total;
 }

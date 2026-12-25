@@ -157,7 +157,7 @@ export interface SyncQueueItem {
 	lastError?: string;
 }
 
-export type SyncState = 'synced' | 'syncing' | 'offline' | 'db_paused' | 'local_only';
+export type SyncState = 'synced' | 'syncing' | 'offline' | 'db_paused' | 'sync_error' | 'local_only';
 
 export interface SyncStatus {
 	state: SyncState;

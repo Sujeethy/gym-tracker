@@ -1,4 +1,4 @@
-import { Plus, Volume2, VolumeX, X } from 'lucide-react';
+import { Minus, Plus, Volume2, VolumeX, X } from 'lucide-react';
 import { formatMmSs } from '../../lib/restMath';
 import type { RestTimerView } from '../../hooks/useRestTimer';
 
@@ -6,14 +6,25 @@ interface RestTimerBarProps {
 	preview?: string;
 	timer: RestTimerView;
 	onAdd30s: () => void;
+	onAdjustSec?: (delta: number) => void;
+	onSetTargetSec?: (sec: number) => void;
 	onToggleMute: () => void;
 	onDismiss: () => void;
 }
+
+const PRESETS = [
+	{ label: '60s', sec: 60 },
+	{ label: '90s', sec: 90 },
+	{ label: '2m', sec: 120 },
+	{ label: '3m', sec: 180 },
+];
 
 export function RestTimerBar({
 	preview,
 	timer,
 	onAdd30s,
+	onAdjustSec,
+	onSetTargetSec,
 	onToggleMute,
 	onDismiss,
 }: RestTimerBarProps) {
@@ -45,8 +56,8 @@ export function RestTimerBar({
 			<div
 				className={`mx-auto max-w-lg rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden pointer-events-auto transition-colors ${phaseClasses.container}`}
 			>
-				{preview && <p className="text-xs pt-2 px-3.5 truncate">{preview}</p>}
-				<div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+				{preview && <p className="text-xs pt-2 px-3.5 truncate text-zinc-300">{preview}</p>}
+				<div className="px-3.5 py-2 flex items-center justify-between gap-2">
 					<div className="min-w-0">
 						<div className="flex items-center gap-2">
 							<span className={`text-xs font-bold uppercase tracking-wide ${phaseClasses.badge}`}>
@@ -62,11 +73,22 @@ export function RestTimerBar({
 						</div>
 					</div>
 
-					<div className="flex items-center gap-1.5 shrink-0">
+					<div className="flex items-center gap-1 shrink-0">
+						{onAdjustSec && (
+							<button
+								type="button"
+								onClick={() => onAdjustSec(-15)}
+								aria-label="Subtract 15 seconds"
+								className="h-9 px-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold inline-flex items-center gap-0.5 active:scale-95 transition"
+							>
+								<Minus className="w-3 h-3" />
+								15s
+							</button>
+						)}
 						<button
 							type="button"
 							onClick={onAdd30s}
-							className="h-10 px-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-100 text-xs font-semibold inline-flex items-center gap-1 active:scale-95 transition"
+							className="h-9 px-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-100 text-xs font-semibold inline-flex items-center gap-1 active:scale-95 transition"
 						>
 							<Plus className="w-3.5 h-3.5" />
 							30s
@@ -75,7 +97,7 @@ export function RestTimerBar({
 							type="button"
 							onClick={onToggleMute}
 							aria-label={timer.muted ? 'Unmute rest chime' : 'Mute rest chime'}
-							className="w-10 h-10 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center active:scale-95 transition"
+							className="w-9 h-9 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center active:scale-95 transition"
 						>
 							{timer.muted ? (
 								<VolumeX className="w-4 h-4 text-zinc-400" />
@@ -87,12 +109,33 @@ export function RestTimerBar({
 							type="button"
 							onClick={onDismiss}
 							aria-label="Dismiss rest timer"
-							className="w-10 h-10 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center active:scale-95 transition"
+							className="w-9 h-9 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center active:scale-95 transition"
 						>
 							<X className="w-4 h-4" />
 						</button>
 					</div>
 				</div>
+
+				{onSetTargetSec && (
+					<div className="px-3.5 pb-2 flex items-center gap-1.5">
+						<span className="text-[10px] uppercase tracking-wider text-zinc-500 mr-1">Rest</span>
+						{PRESETS.map((preset) => (
+							<button
+								key={preset.sec}
+								type="button"
+								aria-pressed={timer.targetSec === preset.sec}
+								onClick={() => onSetTargetSec(preset.sec)}
+								className={`h-6 px-2 rounded-md text-[10px] font-bold border transition ${
+									timer.targetSec === preset.sec
+										? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+										: 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+								}`}
+							>
+								{preset.label}
+							</button>
+						))}
+					</div>
+				)}
 
 				{/* Progress Bar */}
 				<div className="h-1.5 w-full bg-zinc-950/60">

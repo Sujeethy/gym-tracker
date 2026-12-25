@@ -3,10 +3,13 @@ package app.ironlog.gym;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
+import android.view.Window;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -29,6 +32,29 @@ import java.io.FileOutputStream;
         }
 )
 public class RestTimerPlugin extends Plugin {
+    private static volatile RestTimerPlugin activePlugin;
+
+    @Override
+    public void load() {
+        super.load();
+        activePlugin = this;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (activePlugin == this) activePlugin = null;
+        super.handleOnDestroy();
+    }
+
+    static void emitTimerAction(String action, long due) {
+        RestTimerPlugin plugin = activePlugin;
+        if (plugin == null) return;
+        JSObject payload = new JSObject();
+        payload.put("action", action);
+        payload.put("due", due);
+        plugin.notifyListeners("timerAction", payload, true);
+    }
+
     private JSObject buildStatus(Context context) {
         JSObject status = new JSObject();
         status.put("notifications", RestBellReceiver.notificationsAllowed(context));
@@ -37,6 +63,33 @@ public class RestTimerPlugin extends Plugin {
         status.put("overlay", Settings.canDrawOverlays(context));
         status.put("running", RestOverlayService.running);
         return status;
+    }
+
+    @PluginMethod
+    public void setThemeColor(PluginCall call) {
+        String hex = call.getString("hex", "#09090b");
+        if (getActivity() != null && hex != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    int color = Color.parseColor(hex.trim());
+                    Window window = getActivity().getWindow();
+                    window.setStatusBarColor(color);
+                    window.setNavigationBarColor(color);
+                    View content = getActivity().findViewById(android.R.id.content);
+                    if (content != null) content.setBackgroundColor(color);
+                } catch (IllegalArgumentException ignored) {
+                }
+            });
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void minimizeApp(PluginCall call) {
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true));
+        }
+        call.resolve();
     }
 
     @PluginMethod

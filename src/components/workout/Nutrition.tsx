@@ -1,6 +1,23 @@
 import { parseMenu, unpackMenu, type Menu } from '../../lib/menu';
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Utensils, Flame, Clock3 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+	ArrowLeft,
+	Check,
+	ChevronLeft,
+	ChevronRight,
+	Utensils,
+	Flame,
+	Clock3,
+	Copy,
+	Plus,
+	Scale,
+	Search,
+	Sparkles,
+	Trash2,
+} from 'lucide-react';
+import { db } from '../../lib/db';
+import { enqueueMutation } from '../../lib/sync';
 import { dayKey, weightTrend } from '../../lib/training';
 import {
 	calculate,
@@ -16,10 +33,18 @@ import {
 	type Item,
 } from '../../lib/diet';
 import { proteins, type DietDay, type Macros, type Meal, type Slot } from '../../lib/dietSchema';
+import {
+	computeNutritionCheckIn,
+	computeWeightTrendEWMA,
+	getDailyLoggedNutrition,
+	PHASE_PRESETS,
+	type NutritionPhase,
+} from '../../lib/nutritionCoach';
+import { searchFoods, type FoodItem } from '../../lib/foodLibrary';
 import { updateProfile } from '../../hooks/useAthlete';
 import type { Profile } from '../../lib/athlete';
 import type { CheckIn } from '../../types/domain';
-import { Sheet } from './Tools';
+import { CheckForm, Sheet } from './Tools';
 
 const label = {
 	chicken: 'Chicken',
@@ -417,21 +442,156 @@ function Adjust({
 		</Sheet>
 	);
 }
-type Props = { uid: string; p: Profile; today: Date; rows: CheckIn[]; close: () => void };
-function QuickLog({ uid, p, today }: Pick<Props, 'uid' | 'p' | 'today'>) {
-	const [stamp, select] = useState(dayKey(today)),
-		[error, say] = useState('');
+type Props = {
+	uid: string;
+	p: Profile;
+	today: Date;
+	rows: CheckIn[];
+	sync?: () => void;
+	close: () => void;
+};
+
+type GoalsMeta = { calories?: number; protein_g?: number; sleep_hours?: number; kg?: number };
+
+const FOOD_CATEGORIES = ['All', 'Protein', 'Carbs', 'Fats', 'Dairy', 'Meal'] as const;
+const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
+
+async function syncExistingCheckIn(
+	uid: string,
+	stamp: string,
+	entries: { values: Macros }[],
+	sync?: () => void
+) {
+	const existing = await db.checkIns.get(uid + ':' + stamp);
+	if (!existing) return;
+	const totals = sum(entries.map((x) => x.values));
+	const updated: CheckIn = {
+		...existing,
+		calories: totals[0] > 0 ? Math.round(totals[0]) : null,
+		protein_g: totals[1] > 0 ? Math.round(totals[1]) : null,
+	};
+	await db.transaction('rw', db.checkIns, db.syncQueue, async () => {
+		await db.checkIns.put(updated);
+		await enqueueMutation('upsert', 'check_ins', updated.id, { ...updated });
+	});
+	sync?.();
+}
+
+function EwmaTrendChart({ rows }: { rows: CheckIn[] }) {
+	const ewma = useMemo(() => computeWeightTrendEWMA(rows), [rows]);
+	const recent = ewma.points.slice(-30);
+	if (recent.length < 2) return null;
+	const allVals = recent.flatMap((pt) => [pt.scaleKg, pt.trendKg]);
+	const low = Math.min(...allVals);
+	const high = Math.max(...allVals);
+	const startMs = Date.parse(recent[0].day);
+	const spanMs = Math.max(86400000, Date.parse(recent[recent.length - 1].day) - startMs);
+	const toY = (v: number) => (high === low ? 40 : 70 - (60 * (v - low)) / (high - low));
+	const pts = recent.map((pt) => ({
+		x: 8 + (284 * (Date.parse(pt.day) - startMs)) / spanMs,
+		sy: toY(pt.scaleKg),
+		ty: toY(pt.trendKg),
+		...pt,
+	}));
+	return (
+		<figure className="space-y-1">
+			<svg
+				viewBox="0 0 300 80"
+				className="w-full h-24"
+				role="img"
+				aria-label={`Trend weight chart from ${low.toFixed(1)} to ${high.toFixed(1)} kg`}
+			>
+				<path d="M8 10H292 M8 40H292 M8 70H292" stroke="#363541" strokeDasharray="4 4" />
+				{pts.map((pt) => (
+					<circle key={pt.day} cx={pt.x} cy={pt.sy} r="2.8" fill="#a1a1b5" opacity="0.7">
+						<title>
+							{pt.day} · Scale {pt.scaleKg} kg · Trend {pt.trendKg} kg
+						</title>
+					</circle>
+				))}
+				<polyline
+					points={pts.map((pt) => `${pt.x.toFixed(1)},${pt.ty.toFixed(1)}`).join(' ')}
+					fill="none"
+					stroke="var(--accent)"
+					strokeWidth="2.5"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+				/>
+			</svg>
+			<figcaption className="line text-[11px] text-zinc-400 tabular-nums">
+				<span>{pts[0].day}</span>
+				<span className="inline-flex items-center gap-3">
+					<span className="inline-flex items-center gap-1">
+						<i className="w-2 h-2 rounded-full bg-zinc-400 inline-block" /> Scale
+					</span>
+					<span className="inline-flex items-center gap-1">
+						<i className="w-3 h-0.5 bg-[var(--accent)] inline-block rounded" /> EWMA Trend
+					</span>
+				</span>
+				<span>{pts[pts.length - 1].day}</span>
+			</figcaption>
+		</figure>
+	);
+}
+
+function QuickLog({
+	uid,
+	p,
+	today,
+	rows,
+	sync,
+}: Pick<Props, 'uid' | 'p' | 'today' | 'sync'> & { rows?: CheckIn[] }) {
+	const todayStr = dayKey(today);
+	const [stamp, select] = useState(todayStr);
+	const [error, say] = useState('');
+	const [query, setQuery] = useState('');
+	const [category, setCategory] = useState<(typeof FOOD_CATEGORIES)[number]>('All');
+	const [mult, setMult] = useState<number>(1);
+	const [saveCustom, setSaveCustom] = useState(false);
+
+	const goalsKey = 'goals:' + uid;
+	const goals = useLiveQuery(
+		async () => JSON.parse((await db.appMeta.get(goalsKey))?.value ?? '{}') as GoalsMeta,
+		[goalsKey],
+		{} as GoalsMeta
+	);
+
 	const entries = p.quickMeals?.[stamp] ?? [];
+	const dayCheckIn = rows?.find((r) => r.day === stamp) ?? null;
 	const last = Object.keys(p.quickMeals ?? {})
 		.sort()
 		.reverse()
 		.find((k) => k < stamp && p.quickMeals?.[k]?.length);
+
+	const customFoods: FoodItem[] = useMemo(
+		() =>
+			(p.nutritionCoach?.customFoods ?? []).map((f) => ({
+				...f,
+				category: 'Meal' as const,
+			})),
+		[p.nutritionCoach?.customFoods]
+	);
+
+	const results = useMemo(() => {
+		const found = searchFoods(query, customFoods);
+		if (category === 'All') return found;
+		return found.filter((f) => f.category === category);
+	}, [query, customFoods, category]);
+
+	const totals = useMemo(() => sum(entries.map((x) => x.values)), [entries]);
+	const unifiedDay = getDailyLoggedNutrition(stamp, p, dayCheckIn);
+	const targetKcal = goals.calories ?? 2500;
+	const targetProt = goals.protein_g ?? 150;
+	const targetFat = Math.max(45, Math.round((targetKcal * 0.25) / 9));
+	const targetCarbs = Math.max(50, Math.round((targetKcal - targetProt * 4 - targetFat * 9) / 4));
+
 	async function save(next: typeof entries) {
 		try {
 			await updateProfile(uid, (v) => {
 				if (JSON.stringify(v.quickMeals?.[stamp] ?? []) !== JSON.stringify(entries)) throw Error();
 				return { ...v, quickMeals: { ...v.quickMeals, [stamp]: next } };
 			});
+			await syncExistingCheckIn(uid, stamp, next, sync);
 			say('');
 			return true;
 		} catch {
@@ -439,96 +599,624 @@ function QuickLog({ uid, p, today }: Pick<Props, 'uid' | 'p' | 'today'>) {
 			return false;
 		}
 	}
+
+	async function addFoodItem(food: FoodItem) {
+		const values: Macros = [
+			Math.round(food.kcal * mult),
+			+(food.protein * mult).toFixed(1),
+			+(food.carbs * mult).toFixed(1),
+			+(food.fat * mult).toFixed(1),
+		];
+		const labelText = mult === 1 ? `${food.name} (${food.serving})` : `${mult}× ${food.name}`;
+		await save([...entries, { id: crypto.randomUUID(), name: labelText.slice(0, 100), values }]);
+	}
+
+	async function deleteCustomFood(id: string) {
+		await updateProfile(uid, (v) => ({
+			...v,
+			nutritionCoach: {
+				phase: v.nutritionCoach?.phase ?? 'lean_bulk',
+				...v.nutritionCoach,
+				customFoods: (v.nutritionCoach?.customFoods ?? []).filter((f) => f.id !== id),
+			},
+		}));
+	}
+
+	async function copyYesterday() {
+		if (!last) return;
+		const src = p.quickMeals?.[last] ?? [];
+		if (!src.length) return;
+		const cloned = src.map((x) => ({ ...x, id: crypto.randomUUID() }));
+		await save([...entries, ...cloned]);
+	}
+
+	const dateObj = new Date(stamp + 'T12:00:00');
+	const macroTargets = [
+		{ name: 'Calories', val: unifiedDay.kcal, goal: targetKcal, unit: 'kcal' },
+		{ name: 'Protein', val: unifiedDay.protein, goal: targetProt, unit: 'g' },
+		{ name: 'Carbs', val: unifiedDay.carbs || totals[2], goal: targetCarbs, unit: 'g' },
+		{ name: 'Fat', val: unifiedDay.fat || totals[3], goal: targetFat, unit: 'g' },
+	];
+
 	return (
-		<section className="surface nut-edit">
-			<div className="line">
-				<h2>Quick log</h2>
-				<input
-					type="date"
-					aria-label="Quick log date"
-					max={dayKey(today)}
-					value={stamp}
-					onChange={(e) => {
-						if (e.target.value && e.target.value <= dayKey(today)) select(e.target.value);
-					}}
-				/>
-			</div>
-			<p>
-				Enter the totals for one serving. Saved on this device, separate from menu and check-in
-				totals.
-			</p>
-			<Numbers values={sum(entries.map((x) => x.values))} />
-			{entries.map((x) => (
-				<div className="line" key={x.id}>
-					<div>
-						<b>{x.name}</b>
-						<Numbers values={x.values} />
-					</div>
-					<button
-						className="link"
-						aria-label={'Remove ' + x.name}
-						onClick={() => void save(entries.filter((v) => v.id !== x.id))}
-					>
-						Remove
-					</button>
-				</div>
-			))}
-			{last && (
-				<details>
-					<summary>Repeat a meal from {last}</summary>
-					{p.quickMeals?.[last].map((x) => (
+		<div className="space-y-4">
+			{/* Daily Log & Macro Progress */}
+			<section className="surface space-y-3">
+				<div className="line">
+					<h2>Daily Food Log</h2>
+					<div className="nut-date">
 						<button
-							className="link"
-							key={x.id}
-							onClick={() => void save([...entries, { ...x, id: crypto.randomUUID() }])}
+							type="button"
+							aria-label="Previous day"
+							onClick={() => select(dayKey(dateObj, -1))}
 						>
-							+ {x.name} · {x.values[0]} kcal
+							<ChevronLeft />
+						</button>
+						<input
+							type="date"
+							aria-label="Quick log date"
+							max={todayStr}
+							value={stamp}
+							onChange={(e) => {
+								if (e.target.value && e.target.value <= todayStr) select(e.target.value);
+							}}
+						/>
+						<button
+							type="button"
+							disabled={stamp >= todayStr}
+							aria-label="Next day"
+							onClick={() => {
+								const next = dayKey(dateObj, 1);
+								if (next <= todayStr) select(next);
+							}}
+						>
+							<ChevronRight />
+						</button>
+					</div>
+				</div>
+
+				<div className="grid grid-cols-2 gap-2.5">
+					{macroTargets.map((m) => {
+						const rawPct = Math.round((m.val / Math.max(1, m.goal)) * 100);
+						const barPct = Math.min(100, rawPct);
+						return (
+							<div
+								key={m.name}
+								className="rounded-xl bg-zinc-950 border border-zinc-800 p-2.5 space-y-1.5"
+							>
+								<div className="flex items-center justify-between text-xs tabular-nums">
+									<span className="text-zinc-400">{m.name}</span>
+									<b className="text-zinc-100">
+										{Math.round(m.val)} / {Math.round(m.goal)} {m.unit}
+									</b>
+								</div>
+								<div className="zone-bar">
+									<span
+										style={{
+											width: `${barPct}%`,
+											background:
+												m.name === 'Protein' && rawPct >= 90
+													? 'var(--ok)'
+													: rawPct > 108
+														? 'var(--warn)'
+														: 'var(--accent)',
+										}}
+									/>
+								</div>
+							</div>
+						);
+					})}
+				</div>
+
+				<div className="flex items-center justify-between gap-2">
+					<span className="text-xs text-zinc-400">
+						{entries.length} logged item{entries.length === 1 ? '' : 's'}
+						{dayCheckIn ? ' · auto-syncs to check-in' : ''}
+					</span>
+					{last && (
+						<button
+							type="button"
+							onClick={() => void copyYesterday()}
+							className="h-8 px-2.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-emerald-300 inline-flex items-center gap-1.5 transition"
+						>
+							<Copy className="w-3.5 h-3.5" />
+							Copy {last}
+						</button>
+					)}
+				</div>
+
+				{entries.length > 0 && (
+					<div className="space-y-1.5">
+						{entries.map((x) => (
+							<div
+								className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 flex items-center justify-between gap-2"
+								key={x.id}
+							>
+								<div className="min-w-0">
+									<b className="text-xs text-zinc-100 block truncate">{x.name}</b>
+									<Numbers values={x.values} />
+								</div>
+								<div className="flex items-center gap-1 shrink-0">
+									<button
+										type="button"
+										className="p-1.5 rounded-lg text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/10"
+										aria-label={'Duplicate ' + x.name}
+										onClick={() => void save([...entries, { ...x, id: crypto.randomUUID() }])}
+									>
+										<Copy className="w-4 h-4" />
+									</button>
+									<button
+										type="button"
+										className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
+										aria-label={'Remove ' + x.name}
+										onClick={() => void save(entries.filter((v) => v.id !== x.id))}
+									>
+										<Trash2 className="w-4 h-4" />
+									</button>
+								</div>
+							</div>
+						))}
+					</div>
+				)}
+				{error && <p role="alert">{error}</p>}
+			</section>
+
+			{/* Searchable Food Library */}
+			<section className="surface space-y-3">
+				<div className="flex items-center justify-between gap-2">
+					<h2>Quick Add Foods</h2>
+					<div className="flex items-center gap-1">
+						{MULTIPLIERS.map((m) => (
+							<button
+								key={m}
+								type="button"
+								aria-pressed={mult === m}
+								onClick={() => setMult(m)}
+								className={`h-7 px-2 rounded-md text-[11px] font-bold border transition ${
+									mult === m
+										? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+										: 'bg-zinc-950 border-zinc-800 text-zinc-400'
+								}`}
+							>
+								{m}×
+							</button>
+						))}
+					</div>
+				</div>
+
+				{customFoods.length > 0 && (
+					<div className="space-y-1.5">
+						<div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
+							My Foods ({customFoods.length})
+						</div>
+						<div className="space-y-1">
+							{customFoods.map((cf) => (
+								<div
+									key={cf.id}
+									className="rounded-xl bg-zinc-950/90 border border-emerald-500/25 px-3 py-1.5 flex items-center justify-between gap-2"
+								>
+									<div className="min-w-0">
+										<b className="text-xs text-zinc-100 block truncate">{cf.name}</b>
+										<span className="text-[10px] text-zinc-400 tabular-nums">
+											{cf.kcal} kcal · {cf.protein}P / {cf.carbs}C / {cf.fat}F
+										</span>
+									</div>
+									<div className="flex items-center gap-1 shrink-0">
+										<button
+											type="button"
+											onClick={() => void addFoodItem(cf)}
+											className="h-7 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold"
+										>
+											Add
+										</button>
+										<button
+											type="button"
+											aria-label={'Delete saved food ' + cf.name}
+											onClick={() => void deleteCustomFood(cf.id)}
+											className="p-1 rounded-md text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
+										>
+											<Trash2 className="w-3.5 h-3.5" />
+										</button>
+									</div>
+								</div>
+							))}
+						</div>
+					</div>
+				)}
+
+				<div className="relative">
+					<Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+					<input
+						type="text"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						placeholder="Search chicken, paneer, eggs, oats, rice..."
+						className="w-full h-11 pl-9 pr-3 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-50 focus:outline-none focus:border-emerald-500"
+					/>
+				</div>
+
+				<div className="flex gap-1.5 overflow-x-auto pb-1">
+					{FOOD_CATEGORIES.map((cat) => (
+						<button
+							key={cat}
+							type="button"
+							aria-pressed={category === cat}
+							onClick={() => setCategory(cat)}
+							className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition ${
+								category === cat
+									? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+									: 'bg-zinc-950 text-zinc-300 border-zinc-800'
+							}`}
+						>
+							{cat}
 						</button>
 					))}
-				</details>
-			)}
-			<form
-				key={stamp}
-				onSubmit={async (e) => {
-					e.preventDefault();
-					const form = e.currentTarget,
-						f = new FormData(form);
-					const name = String(f.get('name')).trim(),
-						values = metrics.map((k) => Number(f.get(k))) as Macros;
-					if (!name) return say('Enter a meal name.');
-					if (await save([...entries, { id: crypto.randomUUID(), name, values }])) form.reset();
-				}}
-			>
-				<label>
-					Meal and serving
-					<input name="name" placeholder="e.g. Oats · one bowl" maxLength={100} required />
-				</label>
-				<div className="duo">
-					{metrics.map((k, i) => (
-						<label key={k}>
-							{k} ({i ? 'g' : 'kcal'})
-							<input
-								name={k}
-								required
-								type="number"
-								step="any"
-								min={0}
-								max={30000}
-								inputMode="decimal"
-							/>
-						</label>
+				</div>
+
+				<div className="max-h-64 overflow-y-auto space-y-1.5">
+					{results.slice(0, 24).map((food) => (
+						<div
+							key={food.id}
+							className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 flex items-center justify-between gap-2"
+						>
+							<div className="min-w-0">
+								<b className="text-xs text-zinc-100 block truncate">
+									{food.name}{' '}
+									<span className="font-normal text-zinc-500">· {food.serving}</span>
+								</b>
+								<span className="text-[11px] text-zinc-400 tabular-nums">
+									{Math.round(food.kcal * mult)} kcal · +(
+									{+(food.protein * mult).toFixed(1)}P / {+(food.carbs * mult).toFixed(1)}C /{' '}
+									{+(food.fat * mult).toFixed(1)}F)
+								</span>
+							</div>
+							<button
+								type="button"
+								onClick={() => void addFoodItem(food)}
+								className="h-8 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 shrink-0"
+							>
+								<Plus className="w-3.5 h-3.5" />
+								Add
+							</button>
+						</div>
+					))}
+					{results.length === 0 && (
+						<p className="text-xs text-zinc-500 text-center py-3">
+							No matching foods. Add a custom entry below.
+						</p>
+					)}
+				</div>
+			</section>
+
+			{/* Custom Entry Form */}
+			<section className="surface nut-edit">
+				<h2>Log Custom Meal</h2>
+				<form
+					key={stamp}
+					onSubmit={async (e) => {
+						e.preventDefault();
+						const form = e.currentTarget,
+							f = new FormData(form);
+						const name = String(f.get('name')).trim(),
+							values = metrics.map((k) => Number(f.get(k))) as Macros;
+						if (!name) return say('Enter a meal name.');
+						if (await save([...entries, { id: crypto.randomUUID(), name, values }])) {
+							if (saveCustom) {
+								await updateProfile(uid, (v) => ({
+									...v,
+									nutritionCoach: {
+										phase: v.nutritionCoach?.phase ?? 'lean_bulk',
+										...v.nutritionCoach,
+										customFoods: [
+											...(v.nutritionCoach?.customFoods ?? []),
+											{
+												id: crypto.randomUUID(),
+												name,
+												serving: '1 serving',
+												kcal: values[0],
+												protein: values[1],
+												carbs: values[2],
+												fat: values[3],
+											},
+										],
+									},
+								}));
+								setSaveCustom(false);
+							}
+							form.reset();
+						}
+					}}
+				>
+					<label>
+						Meal and serving
+						<input name="name" placeholder="e.g. Oats · one bowl" maxLength={100} required />
+					</label>
+					<div className="duo">
+						{metrics.map((k, i) => (
+							<label key={k}>
+								{k} ({i ? 'g' : 'kcal'})
+								<input
+									name={k}
+									required
+									type="number"
+									step="any"
+									min={0}
+									max={30000}
+									inputMode="decimal"
+								/>
+							</label>
+						))}
+					</div>
+					<label className="checkline">
+						<input
+							type="checkbox"
+							checked={saveCustom}
+							onChange={(e) => setSaveCustom(e.target.checked)}
+						/>
+						Save to My Foods for 1-tap logging
+					</label>
+					<button className="cta w-full">Log meal</button>
+				</form>
+			</section>
+		</div>
+	);
+}
+
+function AdaptiveNutritionCoach(
+	props: Props & {
+		initialPendingMenu?: Menu;
+		onClearPendingMenu?: () => void;
+	}
+) {
+	const { p, uid, today, rows, sync, close, initialPendingMenu, onClearPendingMenu } = props;
+	const goalsKey = 'goals:' + uid;
+	const goals = useLiveQuery(
+		async () => JSON.parse((await db.appMeta.get(goalsKey))?.value ?? '{}') as GoalsMeta,
+		[goalsKey],
+		{} as GoalsMeta
+	);
+	const [statusMsg, setStatusMsg] = useState('');
+	const [pending, preview] = useState<Menu | undefined>(initialPendingMenu);
+	const [message, say] = useState('');
+	const [showCheck, setShowCheck] = useState(false);
+
+	useEffect(() => {
+		if (initialPendingMenu) preview(initialPendingMenu);
+	}, [initialPendingMenu]);
+
+	const phase: NutritionPhase = p.nutritionCoach?.phase ?? 'lean_bulk';
+	const ewma = useMemo(() => computeWeightTrendEWMA(rows), [rows]);
+	const checkIn = useMemo(
+		() => computeNutritionCheckIn(rows, p, goals, today),
+		[rows, p, goals, today]
+	);
+
+	async function setPhase(nextPhase: NutritionPhase) {
+		await updateProfile(uid, (v) => ({
+			...v,
+			nutritionCoach: {
+				...v.nutritionCoach,
+				phase: nextPhase,
+				targetRatePct: PHASE_PRESETS[nextPhase].targetRatePct,
+			},
+		}));
+	}
+
+	async function applyWeeklyTargets() {
+		if (!checkIn.recommendedKcal || !checkIn.recommendedMacros) return;
+		const nextGoals: GoalsMeta = {
+			...goals,
+			calories: checkIn.recommendedKcal,
+			protein_g: checkIn.recommendedMacros.protein,
+		};
+		await db.appMeta.put({ key: goalsKey, value: JSON.stringify(nextGoals) });
+		await updateProfile(uid, (v) => ({
+			...v,
+			nutritionCoach: {
+				phase: v.nutritionCoach?.phase ?? 'lean_bulk',
+				...v.nutritionCoach,
+				lastCheckInDay: dayKey(today),
+			},
+		}));
+		setStatusMsg(
+			`Applied ${checkIn.recommendedKcal} kcal & ${checkIn.recommendedMacros.protein} g protein.`
+		);
+	}
+
+	return (
+		<section className="nutrition private space-y-4">
+			<div className="line">
+				<button className="link" aria-label="Back to training" onClick={close}>
+					<ArrowLeft size={17} /> Training
+				</button>
+				<div className="flex items-center gap-1.5">
+					<button
+						type="button"
+						onClick={() => setShowCheck(true)}
+						className="h-8 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-100 inline-flex items-center gap-1 transition"
+					>
+						<Scale className="w-3.5 h-3.5 text-emerald-400" />
+						Log Weight
+					</button>
+					<span
+						className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+							checkIn.isFormulaBaseline
+								? 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+								: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+						}`}
+					>
+						{checkIn.isFormulaBaseline ? 'Formula Baseline' : 'Adaptive Weekly Check-In'}
+					</span>
+				</div>
+			</div>
+
+			{/* Phase Selector & Adaptive TDEE Card */}
+			<section className="surface panorama space-y-3">
+				<div className="flex items-center justify-between gap-2">
+					<div>
+						<h1>Nutrition Coach</h1>
+						<p className="text-xs text-zinc-400">{PHASE_PRESETS[phase].description}</p>
+					</div>
+					<span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-950 border border-zinc-800 text-zinc-300 shrink-0">
+						{checkIn.confidence} conf.
+					</span>
+				</div>
+
+				<div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+					{(Object.keys(PHASE_PRESETS) as NutritionPhase[]).map((ph) => (
+						<button
+							key={ph}
+							type="button"
+							aria-pressed={phase === ph}
+							onClick={() => void setPhase(ph)}
+							className={`h-9 px-2 rounded-xl text-xs font-bold border transition ${
+								phase === ph
+									? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+									: 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+							}`}
+						>
+							{PHASE_PRESETS[ph].label}
+						</button>
 					))}
 				</div>
-				<button className="cta w-full">Log meal</button>
-			</form>
-			{error && <p role="alert">{error}</p>}
+
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Est. TDEE</small>
+						<b>{checkIn.estimatedTdee ? `${checkIn.estimatedTdee}` : '—'}</b>
+						<span>kcal / day</span>
+					</div>
+					<div className="kpi-card">
+						<small>Trend Weight</small>
+						<b>{ewma.latestTrendKg ? `${ewma.latestTrendKg} kg` : '—'}</b>
+						<span>
+							{ewma.weeklyRatePct !== null
+								? `${ewma.weeklyRatePct >= 0 ? '+' : ''}${ewma.weeklyRatePct}% / wk`
+								: 'Need 2+ weigh-ins'}
+						</span>
+					</div>
+					<div className="kpi-card">
+						<small>Protein Hit</small>
+						<b>
+							{checkIn.proteinCompliancePct !== null ? `${checkIn.proteinCompliancePct}%` : '—'}
+						</b>
+						<span>last 7 days</span>
+					</div>
+					<div className="kpi-card">
+						<small>Status</small>
+						<b>{checkIn.status}</b>
+						<span>
+							goal {checkIn.targetRatePct >= 0 ? '+' : ''}
+							{checkIn.targetRatePct}%/wk
+						</span>
+					</div>
+				</div>
+
+				<div className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 space-y-2">
+					<div className="flex items-start gap-2 text-xs text-zinc-200">
+						<Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+						<p>{checkIn.rationale}</p>
+					</div>
+					{checkIn.recommendedMacros && checkIn.recommendedKcal && (
+						<div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+							<div className="text-xs tabular-nums text-zinc-300">
+								<b className="text-emerald-300">{checkIn.recommendedKcal} kcal</b> ·{' '}
+								{checkIn.recommendedMacros.protein}g P · {checkIn.recommendedMacros.carbs}g C ·{' '}
+								{checkIn.recommendedMacros.fat}g F
+							</div>
+							<button
+								type="button"
+								onClick={() => void applyWeeklyTargets()}
+								className="h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold active:scale-95 transition"
+							>
+								{checkIn.isFormulaBaseline ? 'Apply Baseline Targets' : 'Apply Weekly Targets'}
+							</button>
+						</div>
+					)}
+					{statusMsg && (
+						<p className="text-xs text-emerald-300 font-medium" role="status">
+							{statusMsg}
+						</p>
+					)}
+				</div>
+
+				<EwmaTrendChart rows={rows} />
+			</section>
+
+			{/* Daily Food Log, Searchable Food Library & Custom Entry */}
+			<QuickLog uid={uid} p={p} today={today} rows={rows} sync={sync} />
+
+			{/* Optional Structured Menu Import tucked cleanly in details (auto-opens on #menu= deep link) */}
+			{!p.menu && (
+				<details className="surface" open={Boolean(pending)}>
+					<summary>Import structured menu (.json)</summary>
+					<div className="space-y-2 pt-2">
+						<p className="text-xs text-zinc-400">
+							Optional: import an IronLog 5-meal structured menu. Everything stays on this device.
+						</p>
+						<input
+							type="file"
+							accept=".json,application/json"
+							onChange={async (e) => {
+								const f = e.target.files?.[0];
+								e.target.value = '';
+								if (f)
+									try {
+										preview(parseMenu(await f.text()));
+										say('');
+									} catch {
+										preview(undefined);
+										say('Choose a valid IronLog menu file.');
+									}
+							}}
+						/>
+						{pending && (
+							<div className="space-y-2 pt-2">
+								<b className="text-xs">
+									Five meals · {fmt(pending.target[0])} kcal · {pending.target[1]} g protein
+								</b>
+								<Numbers
+									values={calculate(defaultDay(props.today), props.today, pending).total}
+								/>
+								<button
+									className="cta"
+									onClick={async () => {
+										try {
+											await updateProfile(uid, (v) => {
+												if (v.menu) throw Error();
+												return { ...v, menu: pending };
+											});
+											onClearPendingMenu?.();
+										} catch {
+											say('Menu changed or storage unavailable. Please reopen Meals.');
+										}
+									}}
+								>
+									Save menu on this device
+								</button>
+							</div>
+						)}
+						{message && <p role="status">{message}</p>}
+					</div>
+				</details>
+			)}
+			{showCheck && (
+				<CheckForm
+					rows={rows}
+					userId={uid}
+					p={p}
+					close={() => setShowCheck(false)}
+					sync={() => sync?.()}
+				/>
+			)}
 		</section>
 	);
 }
+
 export default function Nutrition(props: Props) {
-	const { p, uid, close } = props;
-	const [pending, preview] = useState<Menu>(),
-		[message, say] = useState('');
+	const { p } = props;
+	const [mode, setMode] = useState<'coach' | 'menu'>('coach');
+	const [pendingMenu, setPendingMenu] = useState<Menu>();
 	useEffect(() => {
 		const get = () => {
 			if (!location.hash.startsWith('#menu=')) return;
@@ -536,75 +1224,52 @@ export default function Nutrition(props: Props) {
 			history.replaceState(history.state, '', location.pathname + location.search);
 			if (!p.menu)
 				void unpackMenu(packed)
-					.then(preview)
-					.catch(() => say('Could not read the private link. Import the menu file instead.'));
+					.then(setPendingMenu)
+					.catch(() => {});
 		};
 		get();
 		window.addEventListener('hashchange', get);
 		return () => window.removeEventListener('hashchange', get);
 	}, [p.menu]);
-	if (p.menu) return <Daily {...props} menu={p.menu} />;
-	return (
-		<section className="nutrition private">
-			<button className="link" aria-label="Back to training" onClick={close}>
-				← Training
-			</button>
-			<div className="surface panorama">
-				<h1>Lean bulk</h1>
-				<QuickLog {...props} />
-				<h2>Use a saved menu</h2>
-				<p>
-					Import your IronLog menu once. Your ingredients, targets and daily entries stay in this
-					browser and its device backups.
-				</p>
-				<label>
-					Import menu (.json)
-					<input
-						type="file"
-						accept=".json,application/json"
-						onChange={async (e) => {
-							const f = e.target.files?.[0];
-							e.target.value = '';
-							if (f)
-								try {
-									preview(parseMenu(await f.text()));
-									say('');
-								} catch {
-									preview(undefined);
-									say('Choose a valid IronLog menu file.');
-								}
-						}}
+
+	if (p.menu) {
+		return (
+			<div className="space-y-3">
+				<div className="switcher">
+					<button
+						type="button"
+						aria-pressed={mode === 'coach'}
+						onClick={() => setMode('coach')}
+					>
+						Adaptive Coach
+					</button>
+					<button
+						type="button"
+						aria-pressed={mode === 'menu'}
+						onClick={() => setMode('menu')}
+					>
+						Structured Menu
+					</button>
+				</div>
+				{mode === 'menu' ? (
+					<Daily {...props} menu={p.menu} />
+				) : (
+					<AdaptiveNutritionCoach
+						{...props}
+						initialPendingMenu={pendingMenu}
+						onClearPendingMenu={() => setPendingMenu(undefined)}
 					/>
-				</label>
-				{pending && (
-					<>
-						<h2>Five meals · two schedules</h2>
-						<p>
-							{fmt(pending.target[0])} kcal · {pending.target[1]} g protein ·{' '}
-							{Object.keys(pending.foods).length} foods
-						</p>
-						<Numbers values={calculate(defaultDay(props.today), props.today, pending).total} />
-						<p>Preview of the default day. Nothing will be marked as eaten.</p>
-						<button
-							className="cta"
-							onClick={async () => {
-								try {
-									await updateProfile(uid, (v) => {
-										if (v.menu) throw Error();
-										return { ...v, menu: pending };
-									});
-								} catch {
-									say('Menu changed or storage unavailable. Please reopen Meals.');
-								}
-							}}
-						>
-							Save menu on this device
-						</button>
-					</>
 				)}
-				<p role="status">{message}</p>
 			</div>
-		</section>
+		);
+	}
+
+	return (
+		<AdaptiveNutritionCoach
+			{...props}
+			initialPendingMenu={pendingMenu}
+			onClearPendingMenu={() => setPendingMenu(undefined)}
+		/>
 	);
 }
 function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {

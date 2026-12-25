@@ -1,14 +1,24 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Photos, Shape } from './Studio';
 
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
 import { dayKey } from '../../lib/training';
 import { monday } from '../../lib/athlete';
+import { computeMesocycleState, computeReadiness } from '../../lib/coachingEngine';
+import { appConfirm } from '../common/DialogHost';
 import { Share } from './Rewards';
 
 const fields = ['Shoulders', 'Chest', 'Waist', 'Arm', 'Thigh', 'Calf'];
 export function ProfileView({ data }: { data: AthleteData }) {
-	const { p, uid, today, stats: s, checks } = data;
+	const { p, uid, today, stats: s, checks, sessions, sets } = data;
+	const readiness = useMemo(
+		() => computeReadiness(sessions, sets, checks, p, today),
+		[sessions, sets, checks, p, today]
+	);
+	const mesocycle = useMemo(
+		() => computeMesocycleState(p, today, readiness),
+		[p, today, readiness]
+	);
 	const now = dayKey(today);
 	const [date, change] = useState(now);
 	const [saved, message] = useState('');
@@ -256,18 +266,29 @@ export function ProfileView({ data }: { data: AthleteData }) {
 										: ''}{' '}
 									{m.Chest && m.Waist ? '· Chest / waist ' + (m.Chest / m.Waist).toFixed(2) : ''}
 								</summary>
-								<p>
-									{Object.entries(m)
-										.map(([k, v]) => k + ' ' + v + ' cm')
-										.join(' · ')}
-								</p>
-								<p>
-									{p.diary?.[d]?.note} ·{' '}
-									{s.events
-										.filter((e) => e.day === d)
-										.map((e) => e.session.split_name)
-										.join(', ')}
-								</p>
+								<div className="flex flex-wrap gap-1.5 pt-2">
+									{Object.entries(m).map(([k, v]) => (
+										<span
+											key={k}
+											className="px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-200 tabular-nums"
+										>
+											<span className="text-zinc-500">{k}:</span> <b>{v} cm</b>
+										</span>
+									))}
+								</div>
+								{(p.diary?.[d]?.note || s.events.some((e) => e.day === d)) && (
+									<div className="pt-1.5 text-xs text-zinc-400 space-y-0.5">
+										{p.diary?.[d]?.note && <p>{p.diary[d].note}</p>}
+										{s.events.some((e) => e.day === d) && (
+											<p className="text-[11px] text-zinc-500">
+												{s.events
+													.filter((e) => e.day === d)
+													.map((e) => e.session.split_name)
+													.join(', ')}
+											</p>
+										)}
+									</div>
+								)}
 							</details>
 						))}
 					</section>
@@ -275,14 +296,61 @@ export function ProfileView({ data }: { data: AthleteData }) {
 					<Photos data={data} />
 				</>
 			)}
-			<section className="surface">
-				<h2>Season challenge</h2>
+			<section className="surface space-y-3">
+				<div className="line">
+					<h2>Mesocycle &amp; Auto-Deload Planner</h2>
+					<span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-zinc-950 border border-zinc-800 text-zinc-200">
+						{mesocycle.label}
+					</span>
+				</div>
 				{p.block && (
-					<div className="inset">
-						<b>
-							{p.block.lift} · {p.block.weeks} weeks from {p.block.start}
-						</b>
-						<p>{p.block.notes}</p>
+					<div className="inset space-y-2">
+						<div className="line">
+							<b>
+								{p.block.lift} · {(p.block.type ?? 'hypertrophy').toUpperCase()}
+							</b>
+							<span className="text-xs text-zinc-400">
+								{p.block.weeks} wks from {p.block.start}
+							</span>
+						</div>
+						{p.block.notes && <p>{p.block.notes}</p>}
+						{(() => {
+							const totalW = p.block!.weeks;
+							const dWeek = p.block!.deloadWeek ?? totalW;
+							const rampW = Math.max(1, dWeek - 1);
+							return (
+								<div className="flex flex-wrap gap-1.5 pt-1">
+									{Array.from({ length: totalW }, (_, idx) => {
+										const wk = idx + 1;
+										const isDeloadWk = Boolean(p.block!.light && wk >= dWeek);
+										const rir = isDeloadWk
+											? 3.5
+											: wk === 1
+												? 3
+												: wk === rampW
+													? 0.5
+													: wk >= rampW - 1
+														? 1
+														: 2;
+										const isCurrent = wk === mesocycle.week;
+										return (
+											<div
+												key={wk}
+												className={`px-2 py-1 rounded-lg border text-[10px] font-bold tabular-nums ${
+													isCurrent
+														? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+														: isDeloadWk
+															? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+															: 'bg-zinc-950 border-zinc-800 text-zinc-400'
+												}`}
+											>
+												W{wk}: {isDeloadWk ? 'Deload 3.5' : `${rir}`} RIR
+											</div>
+										);
+									})}
+								</div>
+							);
+						})()}
 						{(() => {
 							const count = s.events.filter(
 								(e) =>
@@ -295,7 +363,7 @@ export function ProfileView({ data }: { data: AthleteData }) {
 									<p>
 										{count} / {p.block.goal} workouts{' '}
 										{count >= p.block.goal ? '★ Season champion' : ''}{' '}
-										{p.block.light ? '· Lighter final week' : ''}
+										{p.block.light ? `· Deload week ${p.block.deloadWeek ?? p.block.weeks}` : ''}
 									</p>
 								</>
 							);
@@ -303,34 +371,57 @@ export function ProfileView({ data }: { data: AthleteData }) {
 					</div>
 				)}
 				<details>
-					<summary>Plan a training block</summary>
+					<summary>Plan or edit mesocycle</summary>
 					<form
 						onSubmit={async (e) => {
 							e.preventDefault();
 							const f = new FormData(e.currentTarget);
 							if (
 								p.block &&
-								!confirm('Replacing the current challenge recalculates its season bonus. Continue?')
+								!(await appConfirm({
+									title: 'Replace active mesocycle?',
+									description:
+										'Replacing the current training block recalculates its weekly RIR ramp and season bonus. Continue?',
+									confirmLabel: 'Replace Block',
+									destructive: false,
+								}))
 							)
 								return;
+							const weeks = Number(f.get('weeks'));
+							const rawDeload = Number(f.get('deloadWeek')) || weeks;
 							await updateProfile(uid, (v) => ({
 								...v,
 								block: {
 									start: String(f.get('start')),
-									weeks: Number(f.get('weeks')),
+									weeks,
 									lift: String(f.get('lift')),
 									goal: Number(f.get('goal')),
 									notes: String(f.get('notes')),
 									light: f.has('light'),
+									type: (String(f.get('type')) || 'hypertrophy') as
+										| 'hypertrophy'
+										| 'strength'
+										| 'cut',
+									deloadWeek: Math.max(1, Math.min(weeks, rawDeload)),
 								},
 							}));
-							message('Block saved');
+							message('Mesocycle saved');
 						}}
 					>
-						<label>
-							Focus
-							<input required name="lift" defaultValue={p.block?.lift || 'V-taper'} />
-						</label>
+						<div className="duo">
+							<label>
+								Focus
+								<input required name="lift" defaultValue={p.block?.lift || 'V-taper'} />
+							</label>
+							<label>
+								Block type
+								<select name="type" defaultValue={p.block?.type ?? 'hypertrophy'}>
+									<option value="hypertrophy">Hypertrophy</option>
+									<option value="strength">Strength</option>
+									<option value="cut">Cut / Maintain</option>
+								</select>
+							</label>
+						</div>
 						<label>
 							Start
 							<input
@@ -340,7 +431,7 @@ export function ProfileView({ data }: { data: AthleteData }) {
 								defaultValue={p.block?.start ?? monday(today)}
 							/>
 						</label>
-						<div className="duo">
+						<div className="trio">
 							<label>
 								Weeks
 								<input
@@ -349,7 +440,17 @@ export function ProfileView({ data }: { data: AthleteData }) {
 									type="number"
 									min="4"
 									max="8"
-									defaultValue={p.block?.weeks || 4}
+									defaultValue={p.block?.weeks || 5}
+								/>
+							</label>
+							<label>
+								Deload wk
+								<input
+									name="deloadWeek"
+									type="number"
+									min="1"
+									max="8"
+									defaultValue={p.block?.deloadWeek ?? p.block?.weeks ?? 5}
 								/>
 							</label>
 							<label>
@@ -369,10 +470,10 @@ export function ProfileView({ data }: { data: AthleteData }) {
 							<textarea name="notes" defaultValue={p.block?.notes} />
 						</label>
 						<label className="checkline">
-							<input type="checkbox" name="light" defaultChecked={p.block?.light} />
-							Lighter final week
+							<input type="checkbox" name="light" defaultChecked={p.block?.light ?? true} />
+							Enable scheduled deload week (~87.5% load @ 3.5 RIR)
 						</label>
-						<button className="cta">Save block</button>
+						<button className="cta">Save mesocycle</button>
 					</form>
 				</details>
 			</section>

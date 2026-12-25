@@ -15,6 +15,8 @@ public class RestBellReceiver extends BroadcastReceiver {
     static final String PREFS = "ironlog_rest";
     static final String CHANNEL_RUNNING = "running";
     static final String CHANNEL_READY = "ready";
+    static final String ACTION_ADD_30S = "app.ironlog.gym.ACTION_ADD_30S";
+    static final String ACTION_SKIP_REST = "app.ironlog.gym.ACTION_SKIP_REST";
     static final int NOTIF_RUNNING = 1;
     static final int NOTIF_READY = 2;
 
@@ -71,6 +73,15 @@ public class RestBellReceiver extends BroadcastReceiver {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
         return PendingIntent.getBroadcast(context, NOTIF_READY, intent, flags);
+    }
+
+    static PendingIntent actionIntent(Context context, String action, int requestCode) {
+        Intent intent = new Intent(context, RestBellReceiver.class).setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, requestCode, intent, flags);
     }
 
     static Intent mainLaunchIntent(Context context) {
@@ -132,6 +143,37 @@ public class RestBellReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        String action = intent.getAction();
+        if (ACTION_SKIP_REST.equals(action)) {
+            cancel(context);
+            context.stopService(new Intent(context, RestOverlayService.class));
+            RestTimerPlugin.emitTimerAction("skip", 0L);
+            return;
+        }
+        if (ACTION_ADD_30S.equals(action)) {
+            long base = Math.max(System.currentTimeMillis(), RestOverlayService.getCurrentDue());
+            long nextDue = base + 30_000L;
+            String label = RestOverlayService.getCurrentLabel();
+            boolean muted = RestOverlayService.isCurrentMuted();
+            boolean showOverlay = RestOverlayService.isCurrentShowOverlay();
+            schedule(context, nextDue, muted, label);
+            Intent serviceIntent = new Intent(context, RestOverlayService.class)
+                    .putExtra("due", nextDue)
+                    .putExtra("muted", muted)
+                    .putExtra("label", label)
+                    .putExtra("showOverlay", showOverlay);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent);
+                } else {
+                    context.startService(serviceIntent);
+                }
+            } catch (RuntimeException ignored) {
+            }
+            RestTimerPlugin.emitTimerAction("add30", nextDue);
+            return;
+        }
+
         long at = intent.getLongExtra("at", 0);
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long savedDue = prefs.getLong("due", 0);
@@ -154,7 +196,7 @@ public class RestBellReceiver extends BroadcastReceiver {
                 ? label.trim()
                 : "Ready for your next set";
 
-        builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        builder.setSmallIcon(R.drawable.ic_stat_ironlog)
                 .setContentTitle("Rest complete")
                 .setContentText(body)
                 .setAutoCancel(true)

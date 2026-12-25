@@ -52,6 +52,7 @@ export function ConfirmDialog({
 					</div>
 					<button
 						type="button"
+						data-modal-close="true"
 						onClick={onCancel}
 						className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-zinc-200 shrink-0"
 						aria-label="Close confirmation dialog"

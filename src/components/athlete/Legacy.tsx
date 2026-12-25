@@ -4,6 +4,7 @@ import { dayKey } from '../../lib/training';
 import { gear, mapping, muscles, group, type Career, type Profile } from '../../lib/athlete';
 import { Share } from './Rewards';
 import { Body } from './Body';
+import { appConfirm } from '../common/DialogHost';
 
 export function rarity(i: number) {
 	return ['Mythic', 'Legendary', 'Epic', 'Rare', 'Common'][
@@ -357,7 +358,15 @@ export function Legacy({ data }: { data: AthleteData }) {
 						onSubmit={async (e) => {
 							e.preventDefault();
 							const f = new FormData(e.currentTarget);
-							if (season && !confirm('Replace the active challenge? Workout history stays.'))
+							if (
+								season &&
+								!(await appConfirm({
+									title: 'Replace active challenge?',
+									description: 'Your workout history stays intact, but the active season challenge will reset.',
+									confirmLabel: 'Replace',
+									destructive: false,
+								}))
+							)
 								return;
 							await updateProfile(uid, (v) => ({
 								...v,

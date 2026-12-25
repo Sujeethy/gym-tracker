@@ -101,3 +101,26 @@ it('uses local calendar days and available weigh-ins, without filling gaps', () 
 	expect(plates(102.5, 20)).toBe('1 × 25  +  1 × 15  +  1 × 1.25');
 	expect(plates(21, 20)).toBeNull();
 });
+
+it('salvages valid profile keys and migrates appMeta on sign-in', async () => {
+	const { parseProfileSafe } = await import('../athlete');
+	const salvaged = parseProfileSafe({
+		name: 'Sujeeth',
+		gym: 'Iron Gym',
+		theme: 'Glacier',
+		height: 'not-a-number',
+		block: { start: 'bad-date' },
+	});
+	expect(salvaged.name).toBe('Sujeeth');
+	expect(salvaged.gym).toBe('Iron Gym');
+	expect(salvaged.height).toBeUndefined();
+	expect(salvaged.block).toBeUndefined();
+
+	await db.open();
+	await db.appMeta.put({ key: 'athlete:' + LOCAL_USER_ID, value: JSON.stringify({ name: 'Local' }) });
+	await db.appMeta.put({ key: 'goals:' + LOCAL_USER_ID, value: JSON.stringify({ calories: 2900 }) });
+	await migrateLocalDataToUser('signed-in-user');
+	expect((await db.appMeta.get('athlete:signed-in-user'))?.value).toContain('Local');
+	expect((await db.appMeta.get('goals:signed-in-user'))?.value).toContain('2900');
+	db.close();
+});

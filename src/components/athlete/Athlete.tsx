@@ -5,6 +5,7 @@ import { Muscles } from './Muscles';
 import { Rewards } from './Rewards';
 import { ProfileView } from './Profile';
 import { Insights } from './Insights';
+import { ScreenSkeleton } from '../common/Skeleton';
 export function Athlete({ uid }: { uid: string }) {
 	const data = useAthlete(uid);
 	const [view, select] = useState('Muscles');
@@ -26,7 +27,7 @@ export function Athlete({ uid }: { uid: string }) {
 				))}
 			</div>
 			{!data.ready ? (
-				<p>Reading device history…</p>
+				<ScreenSkeleton label="Reading device history…" />
 			) : view === 'Plan' ? (
 				<Command data={data} />
 			) : view === 'Muscles' ? (

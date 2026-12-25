@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export const ANDROID_APK_URL =
 	'https://github.com/Sujeethy/gym-tracker/releases/download/android-app/IronLog.apk';
@@ -16,6 +16,11 @@ export interface NativeSyncResult {
 	overlayShown: boolean;
 }
 
+export interface NativeTimerActionEvent {
+	action: 'add30' | 'skip';
+	due: number;
+}
+
 export interface IronLogTimerPlugin {
 	getStatus(): Promise<NativeTimerStatus>;
 	requestNotifications(): Promise<NativeTimerStatus>;
@@ -31,6 +36,12 @@ export interface IronLogTimerPlugin {
 	testTimer(options?: { seconds?: number }): Promise<NativeSyncResult>;
 	stopTimer(): Promise<{ stopped: boolean }>;
 	shareFile(options: { filename: string; mimeType: string; base64: string }): Promise<void>;
+	setThemeColor(options: { hex: string }): Promise<void>;
+	minimizeApp(): Promise<void>;
+	addListener(
+		eventName: 'timerAction',
+		listenerFunc: (event: NativeTimerActionEvent) => void
+	): Promise<PluginListenerHandle>;
 }
 
 export const IronLogTimer = registerPlugin<IronLogTimerPlugin>('IronLogTimer');

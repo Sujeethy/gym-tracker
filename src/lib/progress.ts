@@ -1,4 +1,6 @@
 import type { WorkoutSession, WorkoutSet } from '../types/domain';
+import { group, type Profile } from './athlete';
+import { estimateRir1RM } from './coachingEngine';
 
 export interface ExerciseDayEntry {
 	sessionId: string;
@@ -11,6 +13,7 @@ export interface ExerciseDayEntry {
 	totalReps: number;
 	totalVolumeKg: number;
 	est1RM: number;
+	estRir1RM: number;
 	swappedFor: string | null;
 }
 
@@ -27,6 +30,8 @@ export interface ExerciseProgressSummary {
 	previous: ExerciseDayEntry | null;
 	deltaWeightKg: number;
 	deltaReps: number;
+	deltaEst1RM: number;
+	deltaEst1RMPct: number;
 	trend: ProgressTrend;
 	entries: ExerciseDayEntry[];
 }
@@ -65,11 +70,11 @@ export function buildOverallProgressStats(
 
 export function buildExerciseProgressList(
 	sessions: WorkoutSession[],
-	sets: WorkoutSet[]
+	sets: WorkoutSet[],
+	profile?: Profile
 ): ExerciseProgressSummary[] {
 	const sessionMap = new Map(sessions.map((s) => [s.id, s]));
 
-	// Group sets by exercise key -> sessionId
 	const exerciseMap = new Map<
 		string,
 		{
@@ -82,16 +87,19 @@ export function buildExerciseProgressList(
 		const session = sessionMap.get(s.session_id);
 		if (!session) continue;
 
-		const key = s.exercise_name.trim().toLowerCase();
+		const key = profile ? group(profile, s) : s.exercise_name.trim().toLowerCase();
 		let exGroup = exerciseMap.get(key);
 		if (!exGroup) {
+			const tag = profile?.tags?.[s.id];
+			const suffix =
+				profile && tag && (tag.gym !== (profile.gym || 'Home gym') || tag.side !== 'Both')
+					? ` · ${tag.gym}${tag.side !== 'Both' ? ` (${tag.side})` : ''}`
+					: '';
 			exGroup = {
-				displayName: s.exercise_name.trim(),
+				displayName: s.exercise_name.trim() + suffix,
 				bySession: new Map(),
 			};
 			exerciseMap.set(key, exGroup);
-		} else if (s.completed_at) {
-			exGroup.displayName = s.exercise_name.trim();
 		}
 
 		const list = exGroup.bySession.get(session.id) ?? [];
@@ -118,12 +126,15 @@ export function buildExerciseProgressList(
 			let totalReps = 0;
 			let totalVolumeKg = 0;
 			let maxEst1RM = 0;
+			let maxEstRir1RM = 0;
 
 			for (const st of sortedSets) {
 				totalReps += st.reps;
 				totalVolumeKg += st.weight_kg * st.reps;
 				const rm = estimate1RM(st.weight_kg, st.reps);
+				const rirRm = estimateRir1RM(st.weight_kg, st.reps, st.rir);
 				if (rm > maxEst1RM) maxEst1RM = rm;
+				if (rirRm > maxEstRir1RM) maxEstRir1RM = rirRm;
 
 				if (
 					st.weight_kg > topWeightKg ||
@@ -147,13 +158,13 @@ export function buildExerciseProgressList(
 				totalReps,
 				totalVolumeKg: Math.round(totalVolumeKg * 10) / 10,
 				est1RM: maxEst1RM,
+				estRir1RM: maxEstRir1RM,
 				swappedFor,
 			});
 		}
 
 		if (entries.length === 0) continue;
 
-		// Sort newest first
 		entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 
 		const latest = entries[0];
@@ -180,12 +191,21 @@ export function buildExerciseProgressList(
 			? Math.round((latest.topWeightKg - previous.topWeightKg) * 100) / 100
 			: 0;
 		const deltaReps = previous ? latest.totalReps - previous.totalReps : 0;
+		const deltaEst1RM = previous ? Math.round((latest.est1RM - previous.est1RM) * 10) / 10 : 0;
+		const deltaEst1RMPct =
+			previous && previous.est1RM > 0
+				? Math.round(((latest.est1RM - previous.est1RM) / previous.est1RM) * 1000) / 10
+				: 0;
 
 		let trend: ProgressTrend = 'new';
 		if (previous) {
-			if (deltaWeightKg > 0 || (deltaWeightKg === 0 && deltaReps > 0)) {
+			if (latest.est1RM > 0 && previous.est1RM > 0) {
+				if (deltaEst1RM > 0.05) trend = 'up';
+				else if (deltaEst1RM < -0.05) trend = 'down';
+				else trend = 'same';
+			} else if (deltaReps > 0) {
 				trend = 'up';
-			} else if (deltaWeightKg < 0 || (deltaWeightKg === 0 && deltaReps < 0)) {
+			} else if (deltaReps < 0) {
 				trend = 'down';
 			} else {
 				trend = 'same';
@@ -203,6 +223,8 @@ export function buildExerciseProgressList(
 			previous,
 			deltaWeightKg,
 			deltaReps,
+			deltaEst1RM,
+			deltaEst1RMPct,
 			trend,
 			entries,
 		});

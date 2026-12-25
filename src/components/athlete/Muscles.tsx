@@ -1,11 +1,19 @@
 import { previewLift } from '../../lib/coach';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Body, colors } from './Body';
 import { muscleReport } from '../../lib/muscleReport';
+import { computeMuscleLandmarks, type VolumeZone } from '../../lib/coachingEngine';
 import { gear, mapping, taper, muscles, equipmentKey, type Muscle } from '../../lib/athlete';
 import { type AthleteData, updateProfile } from '../../hooks/useAthlete';
 import { Sheet } from '../workout/Tools';
 import { dayKey } from '../../lib/training';
+
+const ZONE_COLORS: Record<VolumeZone, string> = {
+	'Below MEV': '#94a3b8',
+	'Productive MAV': '#4ade80',
+	'High MAV': '#fbbf24',
+	'Over MRV': '#f87171',
+};
 
 export function Muscles({ data }: { data: AthleteData }) {
 	const { p, sessions, sets, today, uid, exercises, checks } = data;
@@ -14,7 +22,16 @@ export function Muscles({ data }: { data: AthleteData }) {
 	const [volume, mode] = useState(false);
 	const [edit, open] = useState(false);
 	const { rows, unknown } = muscleReport(sessions, sets, p, today, days);
+	const { rows: landmarkRows, symmetry } = useMemo(
+		() => computeMuscleLandmarks(sessions, sets, p, today, days),
+		[sessions, sets, p, today, days]
+	);
+	const landmarkMap = useMemo(
+		() => new Map(landmarkRows.map((r) => [r.name, r])),
+		[landmarkRows]
+	);
 	const active = rows.find((r) => r.name === selected)!;
+	const activeLandmark = landmarkMap.get(selected)!;
 	const max = Math.max(1, ...rows.map((r) => r.direct));
 	const paint = (m: Muscle) => {
 		const row = rows.find((r) => r.name === m)!;
@@ -73,7 +90,28 @@ export function Muscles({ data }: { data: AthleteData }) {
 	).length;
 	return (
 		<>
-			<section className="surface">
+			<section className="surface space-y-3">
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Push : Pull</small>
+						<b>{symmetry.pushPullRatio !== null ? `${symmetry.pushPullRatio} : 1` : '—'}</b>
+						<span>
+							{symmetry.pushSets} / {symmetry.pullSets} eff. sets/wk
+						</span>
+					</div>
+					<div className="kpi-card">
+						<small>Quad : Ham</small>
+						<b>{symmetry.quadHamRatio !== null ? `${symmetry.quadHamRatio} : 1` : '—'}</b>
+						<span>
+							{symmetry.quadSets} / {symmetry.hamSets} eff. sets/wk
+						</span>
+					</div>
+					<div className="kpi-card">
+						<small>V-Taper MEV</small>
+						<b>{symmetry.vTaperCoveragePct}%</b>
+						<span>priority muscles ≥ MEV</span>
+					</div>
+				</div>
 				<div className="line">
 					<h2>V-taper focus</h2>
 					<select
@@ -135,10 +173,51 @@ export function Muscles({ data }: { data: AthleteData }) {
 						{active.direct} direct · {active.support} supporting sets · {active.sessions.size}{' '}
 						sessions {active.last && '· Last ' + active.last}
 					</p>
-					<p>
-						Mastery {Math.floor(active.sessions.size / 4)} · {4 - (active.sessions.size % 4)} more
-						sessions in this window for the next emblem
-					</p>
+					<div className="space-y-1.5 my-2.5 p-2.5 rounded-xl bg-zinc-950 border border-zinc-800">
+						<div className="flex items-center justify-between gap-2 text-xs">
+							<span className="font-semibold text-zinc-200 tabular-nums">
+								{activeLandmark.weeklyEffectiveSets} eff. sets/wk
+							</span>
+							<span
+								className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+								style={{
+									color: ZONE_COLORS[activeLandmark.zone],
+									background: `color-mix(in srgb, ${ZONE_COLORS[activeLandmark.zone]} 16%, transparent)`,
+								}}
+							>
+								{activeLandmark.zone}
+							</span>
+						</div>
+						<div className="zone-bar">
+							<span
+								style={{
+									width: `${activeLandmark.pctOfMrv}%`,
+									background: ZONE_COLORS[activeLandmark.zone],
+								}}
+							/>
+							<i
+								className="tick"
+								title={`MEV ${activeLandmark.landmark.mev}`}
+								style={{
+									left: `${Math.min(100, (activeLandmark.landmark.mev / Math.max(1, activeLandmark.landmark.mrv)) * 100)}%`,
+								}}
+							/>
+							<i
+								className="tick mav"
+								title={`MAV high ${activeLandmark.landmark.mavHigh}`}
+								style={{
+									left: `${Math.min(100, (activeLandmark.landmark.mavHigh / Math.max(1, activeLandmark.landmark.mrv)) * 100)}%`,
+								}}
+							/>
+						</div>
+						<div className="flex items-center justify-between text-[10px] text-zinc-400 tabular-nums">
+							<span>MEV {activeLandmark.landmark.mev}</span>
+							<span>
+								MAV {activeLandmark.landmark.mavLow}–{activeLandmark.landmark.mavHigh}
+							</span>
+							<span>MRV {activeLandmark.landmark.mrv}</span>
+						</div>
+					</div>
 					<button className="link" onClick={() => open(true)}>
 						Last 7 days · {weekly} / {p.targets?.[selected] || '—'} direct sets · Edit goal
 					</button>
@@ -167,14 +246,18 @@ export function Muscles({ data }: { data: AthleteData }) {
 											: (l.delta > 0 ? '+' : '') +
 												l.delta.toFixed(1) +
 												'% ' +
-												(l.previous?.weight_kg === l.latest.weight_kg ? 'reps' : 'load')}
+												(l.previous?.weight_kg === l.latest.weight_kg
+													? 'reps'
+													: l.previous?.reps === l.latest.reps
+														? 'load'
+														: 'e1RM')}
 									</span>
 								</div>
 								{bw && !p.privacy && l.latest.weight_kg > 0 && (
 									<p>{(l.latest.weight_kg / bw).toFixed(2)}× latest body weight in logged load</p>
 								)}
 								{l.flat && (
-									<p>Three identical top sets. Review effort, rest and your target range.</p>
+									<p>e1RM stalled across 3 sessions — review effort, rest, or rotate variation.</p>
 								)}
 								<details>
 									<summary>Compare attempts</summary>
@@ -210,30 +293,46 @@ export function Muscles({ data }: { data: AthleteData }) {
 					)}
 				</div>
 				<p>
-					Performance reflects logged lifts, not muscle size. Compare the heaviest working set of
-					each movement and setup with its previous session. If both reps and load changed, no
-					percentage is assigned.
+					Performance compares the best comparable working set against the previous session. When
+					both load and reps change on the same gym and unit, progress is evaluated via estimated
+					1RM (Epley) while effective volume counts direct sets + 0.5× supporting sets.
 				</p>
 			</section>
-			<section className="surface">
+			<section className="surface space-y-3">
 				<h2>Where you’re progressing</h2>
-				<p>
-					Below your 7-day set goals ·{' '}
-					{pickedTargets.length
-						? low
-								.map((r) => r.name + ' ' + (totals.get(r.name) || 0) + '/' + p.targets![r.name])
-								.join(', ') || 'None'
-						: 'Tap a muscle to set your goals'}
-				</p>
-				<p>More lifts improving · {best.map((r) => r.name).join(', ') || 'No clear lead yet'}</p>
-				<p>More lifts down · {behind.map((r) => r.name).join(', ') || 'None detected'}</p>
-				<p>
-					Repeated top sets ·{' '}
-					{rows
-						.filter((r) => r.plateau)
-						.map((r) => r.name)
-						.join(', ') || 'None yet'}
-				</p>
+				<div className="kpi-grid">
+					<div className="kpi-card">
+						<small>Below 7d Goal</small>
+						<b>{pickedTargets.length ? low.length : '—'}</b>
+						<span>
+							{pickedTargets.length
+								? low
+										.map((r) => `${r.name} ${totals.get(r.name) || 0}/${p.targets![r.name]}`)
+										.join(', ') || 'All hit'
+								: 'Set muscle goals'}
+						</span>
+					</div>
+					<div className="kpi-card">
+						<small>Improving</small>
+						<b>{best.length}</b>
+						<span>{best.map((r) => r.name).join(', ') || 'No lead yet'}</span>
+					</div>
+					<div className="kpi-card">
+						<small>Declining</small>
+						<b>{behind.length}</b>
+						<span>{behind.map((r) => r.name).join(', ') || 'None'}</span>
+					</div>
+					<div className="kpi-card">
+						<small>Stalled e1RM</small>
+						<b>{rows.filter((r) => r.plateau).length}</b>
+						<span>
+							{rows
+								.filter((r) => r.plateau)
+								.map((r) => r.name)
+								.join(', ') || 'None'}
+						</span>
+					</div>
+				</div>
 				<div className="switcher">
 					<button aria-pressed={!order} onClick={() => sort(false)}>
 						Head to toe
@@ -243,30 +342,52 @@ export function Muscles({ data }: { data: AthleteData }) {
 					</button>
 				</div>
 				<p>
-					Bars show direct sets. Arrows count matched lifts that rose or fell. Stars mark V-taper
+					Bars show weekly effective sets against MRV with MEV &amp; MAV ticks. Stars mark V-taper
 					priorities.
 				</p>
-				{(order ? ranked : rows).map((row) => (
-					<button
-						key={row.name}
-						className="muscle-row"
-						aria-pressed={row.name === selected}
-						onClick={() => {
-							choose(row.name);
-							document.querySelector('.body-pair')?.scrollIntoView({ block: 'center' });
-						}}
-					>
-						<b>
-							{row.name}
-							{taper.includes(row.name) ? ' ✦' : ''}
-						</b>
-						<progress max={max} value={row.direct} />
-						<span>{row.direct}</span>
-						<span style={{ color: colors[row.status] }}>
-							{row.compared ? '↑ ' + row.up + ' ↓ ' + row.down : '—'}
-						</span>
-					</button>
-				))}
+				{(order ? ranked : rows).map((row) => {
+					const lm = landmarkMap.get(row.name)!;
+					return (
+						<button
+							key={row.name}
+							className="muscle-row"
+							aria-pressed={row.name === selected}
+							onClick={() => {
+								choose(row.name);
+								document.querySelector('.body-pair')?.scrollIntoView({ block: 'center' });
+							}}
+						>
+							<b>
+								{row.name}
+								{taper.includes(row.name) ? ' ✦' : ''}
+							</b>
+							<div className="zone-bar">
+								<span
+									style={{
+										width: `${lm.pctOfMrv}%`,
+										background: ZONE_COLORS[lm.zone],
+									}}
+								/>
+								<i
+									className="tick"
+									style={{
+										left: `${Math.min(100, (lm.landmark.mev / Math.max(1, lm.landmark.mrv)) * 100)}%`,
+									}}
+								/>
+								<i
+									className="tick mav"
+									style={{
+										left: `${Math.min(100, (lm.landmark.mavHigh / Math.max(1, lm.landmark.mrv)) * 100)}%`,
+									}}
+								/>
+							</div>
+							<span className="tabular-nums">{lm.weeklyEffectiveSets}</span>
+							<span style={{ color: ZONE_COLORS[lm.zone] }} className="text-[10px] font-bold">
+								{lm.zone.replace('Productive ', '').replace('Below ', '<')}
+							</span>
+						</button>
+					);
+				})}
 				<details>
 					<summary>Review muscle assignments · {unknown.length} unmatched</summary>
 					<p>

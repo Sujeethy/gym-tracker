@@ -229,9 +229,6 @@ export function HistoryAiScreen({
 				</div>
 			)}
 
-			<button className="secondary" onClick={() => void backup()}>
-				Download device backup (.json)
-			</button>
 			<Protection uid={userId} sets={sets} sessions={sessions} backup={backup} />
 			{auth.isLocalOnly && (
 				<>

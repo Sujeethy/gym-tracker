@@ -128,3 +128,32 @@ it('keeps priority until a comparable working set and preserves the saved order'
 	expect(prioritize(exercises, name)[0]).toBe(exercises[1]);
 	expect(exercises[0]).toBe(original);
 });
+
+it('applies scaled 87.5% load during deload even when fatigued or at RIR limit', () => {
+	const heavyEx = {
+		exerciseName: sets[0].exercise_name,
+		targetRepRange: '8-12',
+		targetSets: 3,
+		sets: [0, 1, 2].map((i) => ({ id: String(i), reps: 10, weightKg: 80, completed: false })),
+	} as ActiveExerciseDraft;
+	const history = [0, 1, 2].map((i) => ({
+		...sets[0],
+		id: 'dl-' + i,
+		set_number: i + 1,
+		weight_kg: 80,
+		reps: 10,
+		rir: 0,
+	}));
+	const plan = prescription(
+		heavyEx,
+		history,
+		{ diary: { '2026-12-14': { energy: 1, soreness: 5, motivation: 1, note: '' } } },
+		2.5,
+		false,
+		today,
+		{ isDeload: true, targetRir: 3.5 }
+	);
+	expect(plan.every((r) => r.apply)).toBe(true);
+	expect(plan[0].weight).toBe(70);
+	expect(plan[0].targetRir).toBe(3.5);
+});

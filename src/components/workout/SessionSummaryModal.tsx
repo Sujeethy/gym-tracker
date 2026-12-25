@@ -1,12 +1,17 @@
 import { LOCAL_USER_ID } from '../../lib/db';
-import { useState } from 'react';
-import { CheckCircle2, Clock, Dumbbell, Flame, Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CheckCircle2, Clock, Dumbbell, Flame, Trash2, TrendingUp, X } from 'lucide-react';
 import { computeSessionSummary, formatHumanDuration } from '../../lib/restMath';
-import type { ActiveWorkoutSession } from '../../types/domain';
+import { computeSessionAttribution } from '../../lib/coachingEngine';
+import type { Profile } from '../../lib/athlete';
+import type { ActiveWorkoutSession, WorkoutSession, WorkoutSet } from '../../types/domain';
 
 interface SessionSummaryModalProps {
 	records: string[];
 	session: ActiveWorkoutSession;
+	allSessions?: WorkoutSession[];
+	allSets?: WorkoutSet[];
+	profile?: Profile;
 	onClose: () => void;
 	onConfirmFinish: (sessionNote: string) => Promise<void>;
 	onDiscard?: () => void;
@@ -15,6 +20,9 @@ interface SessionSummaryModalProps {
 export function SessionSummaryModal({
 	records,
 	session,
+	allSessions,
+	allSets,
+	profile,
 	onClose,
 	onConfirmFinish,
 	onDiscard,
@@ -25,6 +33,10 @@ export function SessionSummaryModal({
 	const [endedAtIso] = useState(() => new Date().toISOString());
 
 	const summary = computeSessionSummary(session.startedAt, endedAtIso, session.exercises);
+	const attribution = useMemo(() => {
+		if (!allSessions || !allSets || !profile) return null;
+		return computeSessionAttribution(session, allSessions, allSets, profile);
+	}, [session, allSessions, allSets, profile]);
 
 	async function handleFinish() {
 		setSaving(true);
@@ -48,6 +60,7 @@ export function SessionSummaryModal({
 					</div>
 					<button
 						type="button"
+						data-modal-close="true"
 						onClick={onClose}
 						className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-300"
 						aria-label="Back to workout"
@@ -62,6 +75,49 @@ export function SessionSummaryModal({
 							<p key={i}>★ {r}</p>
 						))}
 					</div>
+				)}
+				{attribution && (
+					<section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-3.5 space-y-2.5">
+						<div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
+							<TrendingUp className="w-3.5 h-3.5" />
+							Session Overload Attribution
+						</div>
+						<div className="kpi-grid">
+							<div className="kpi-card">
+								<small>Overloaded</small>
+								<b>
+									{attribution.overloadedLifts} / {attribution.comparableLifts || '—'}
+								</b>
+								<span>beats prior e1RM</span>
+							</div>
+							<div className="kpi-card">
+								<small>vs Last Split</small>
+								<b>
+									{attribution.volumeDeltaPct === null
+										? '—'
+										: `${attribution.volumeDeltaPct >= 0 ? '+' : ''}${attribution.volumeDeltaPct}%`}
+								</b>
+								<span>volume delta</span>
+							</div>
+							<div className="kpi-card">
+								<small>Rest Discipline</small>
+								<b>{attribution.restDisciplinePct}%</b>
+								<span>within target +30s</span>
+							</div>
+						</div>
+						{attribution.prs.length > 0 && (
+							<div className="flex flex-wrap gap-1.5 pt-0.5">
+								{attribution.prs.map((pr) => (
+									<span
+										key={pr}
+										className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
+									>
+										PR · {pr}
+									</span>
+								))}
+							</div>
+						)}
+					</section>
 				)}
 				<div className="grid grid-cols-2 gap-3 tabular-nums">
 					<div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5">

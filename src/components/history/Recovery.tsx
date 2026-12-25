@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, LOCAL_USER_ID } from '../../lib/db';
 import { decodeCopy, moveWorkout, prefix, seedRecovery } from '../../lib/recovery';
 import type { WorkoutSession, WorkoutSet } from '../../types/domain';
+import { appConfirm } from '../common/DialogHost';
 export function Bin({ session }: { session: WorkoutSession }) {
 	const [error, msg] = useState('');
 	return session.user_id === LOCAL_USER_ID ? (
@@ -11,7 +12,13 @@ export function Bin({ session }: { session: WorkoutSession }) {
 			<button
 				className="link"
 				onClick={async () => {
-					if (confirm('Move this workout and its sets to the on-device recycle bin?'))
+					if (
+						await appConfirm({
+							title: 'Move to recycle bin?',
+							description: 'This workout and its sets will be moved to the on-device recycle bin.',
+							confirmLabel: 'Move to bin',
+						})
+					)
 						try {
 							await moveWorkout(session.id);
 						} catch {
@@ -86,11 +93,14 @@ export function Recovery({ sessions, sets }: { sessions: WorkoutSession[]; sets:
 									className="secondary"
 									onClick={async () => {
 										if (
-											confirm(
-												i
+											await appConfirm({
+												title: i ? 'Restore this version?' : 'Return workout to history?',
+												description: i
 													? 'Replace the workout notes and all sets with this version? Extra sets will be removed. A copy of the current version will be saved.'
-													: 'Return workout to history?'
-											)
+													: 'This workout and its sets will be restored back into your history.',
+												confirmLabel: 'Restore',
+												destructive: false,
+											})
 										)
 											try {
 												const live = sessions.find((s) => s.id === r.session.id);
