@@ -56,7 +56,19 @@ The floating overlay redraws once per second only while the screen is interactiv
 
 To build locally, run `npm run build:android` to build the web bundle and sync into `android/`, then run `cd android && ./gradlew assembleRelease` (or open `android/` in Android Studio). Release signing uses optional environment variables `IRONLOG_KEYSTORE_PATH`, `IRONLOG_KEYSTORE_PASS`, `IRONLOG_KEY_ALIAS`, and `IRONLOG_KEY_PASS`.
 
-In CI, `.github/workflows/build-android-apk.yml` builds, signs, verifies, and publishes `IronLog.apk` to the `android-app` release. To keep the same signing key across CI updates so Android upgrades in place, optionally set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, and `ANDROID_KEY_ALIAS` (otherwise CI signs with a temporary key).
+### Permanent signing and Android updates
+
+Pull requests run unit tests and build a debug APK. Only main can publish. The release workflow uses the same PKCS12 key every time and checks its SHA-256 certificate fingerprint before Gradle runs and on the finished APK. A missing or changed key stops the release. Keep an encrypted offline backup of the keystore and store its password separately. Never commit either value.
+
+Before merging, set the following GitHub Actions repository secrets from a trusted computer. Reuse the original key if available.
+
+- `ANDROID_KEYSTORE_BASE64` contains the base64-encoded PKCS12 file with a single private key. `ANDROID_KEYSTORE_PASS` unlocks the store and key. `ANDROID_KEY_ALIAS` defaults to `ironlog`.
+- `ANDROID_CERT_SHA256` is the lowercase SHA-256 digest of the exported DER certificate without separators.
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` supply public client configuration at build time. Use the modern sb_publishable_ key only. Users still authenticate normally.
+
+Each new Actions run gets its run number plus five as the Android version code. Gaps are intentional. Retries keep the original code. Keep this workflow identity when moving or renaming workflows, and check the version floor first. The publisher rejects older releases and obsolete commits.
+
+The Android Training dashboard checks the public android-app release on open and resume, caching a successful result for six hours. Later silences that build for 24 hours. Quick tools → Check for updates bypasses both. Update now opens the fixed GitHub APK download in a browser. Confirm installation in Android. The first permanently signed APK may require a one-time reinstall if the previous key is unavailable. Sync, export a full encrypted backup and verify it before removing anything. Subsequent compatible updates retain app data.
 
 ## Athlete mode
 

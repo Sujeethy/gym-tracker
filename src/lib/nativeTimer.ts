@@ -22,6 +22,8 @@ export interface NativeTimerActionEvent {
 }
 
 export interface IronLogTimerPlugin {
+	installedBuild(): Promise<{code:number}>;
+	openUpdate(): Promise<void>;
 	getStatus(): Promise<NativeTimerStatus>;
 	requestNotifications(): Promise<NativeTimerStatus>;
 	openReadyChannelSettings(): Promise<NativeTimerStatus>;

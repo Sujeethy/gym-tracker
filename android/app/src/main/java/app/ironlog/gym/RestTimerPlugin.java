@@ -66,6 +66,32 @@ public class RestTimerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void installedBuild(PluginCall call) {
+        Context ctx = getContext();
+        try {
+            android.content.pm.PackageInfo info = ctx.getPackageManager()
+                    .getPackageInfo(ctx.getPackageName(), 0);
+            JSObject result = new JSObject();
+            result.put("code", Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
+            call.resolve(result);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            call.reject("Unable to read installed version", e);
+        }
+    }
+
+    @PluginMethod
+    public void openUpdate(PluginCall call) {
+        // Never accept a download URL from a release description or WebView input.
+        Uri apk = Uri.parse("https://github.com/Sujeethy/gym-tracker/releases/download/android-app/IronLog.apk");
+        try {
+            getActivity().startActivity(new Intent(Intent.ACTION_VIEW, apk));
+            call.resolve();
+        } catch (RuntimeException e) {
+            call.reject("Unable to open APK download", e);
+        }
+    }
+
+    @PluginMethod
     public void setThemeColor(PluginCall call) {
         String hex = call.getString("hex", "#09090b");
         if (getActivity() != null && hex != null) {
