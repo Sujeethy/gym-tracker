@@ -10,11 +10,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.media.AudioAttributes;
+import android.net.Uri;
 
 public class RestBellReceiver extends BroadcastReceiver {
     static final String PREFS = "ironlog_rest";
     static final String CHANNEL_RUNNING = "running";
-    static final String CHANNEL_READY = "ready";
+    static final String CHANNEL_READY = "rest_signal_v2";
+    private static final long[] SIGNAL = {0, 240, 80, 240, 80, 240, 480, 240, 80, 240, 80, 240};
+
+    private static Uri sound(Context context) {
+        return Uri.parse("android.resource://" + context.getPackageName() + "/raw/rest_signal");
+    }
     static final String ACTION_ADD_30S = "app.ironlog.gym.ACTION_ADD_30S";
     static final String ACTION_SKIP_REST = "app.ironlog.gym.ACTION_SKIP_REST";
     static final int NOTIF_RUNNING = 1;
@@ -31,13 +38,24 @@ public class RestBellReceiver extends BroadcastReceiver {
         );
         nm.createNotificationChannel(running);
 
+        if (nm.getNotificationChannel(CHANNEL_READY) != null) return;
         NotificationChannel ready = new NotificationChannel(
                 CHANNEL_READY,
                 "Rest complete",
                 NotificationManager.IMPORTANCE_HIGH
         );
         ready.enableVibration(true);
-        ready.setVibrationPattern(new long[]{0, 280, 140, 280});
+        ready.setVibrationPattern(SIGNAL);
+        ready.setSound(sound(context), new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        // Respect an existing decision to disable or silence the previous channel.
+        NotificationChannel previous = nm.getNotificationChannel("ready");
+        if (previous != null) {
+            if (previous.getImportance() >= 0) ready.setImportance(previous.getImportance());
+            if (previous.getSound() == null) ready.setSound(null, null);
+            if (!previous.shouldVibrate()) ready.enableVibration(false);
+        }
         nm.createNotificationChannel(ready);
     }
 
@@ -197,13 +215,16 @@ public class RestBellReceiver extends BroadcastReceiver {
                 : "Ready for your next set";
 
         builder.setSmallIcon(R.drawable.ic_stat_ironlog)
-                .setContentTitle("Rest complete")
+                .setContentTitle("Rest complete · Start next set")
+                .setPriority(Notification.PRIORITY_HIGH)
                 .setContentText(body)
                 .setAutoCancel(true)
                 .setContentIntent(openAppIntent(context));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             builder.setTimeoutAfter(60_000L);
+        } else {
+            builder.setSound(sound(context)).setVibrate(SIGNAL);
         }
 
         nm.notify(NOTIF_READY, builder.build());

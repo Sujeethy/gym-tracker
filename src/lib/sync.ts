@@ -49,6 +49,7 @@ export function draftSyncSignature(draft: ActiveWorkoutSession): {
 	majorSig: string;
 } {
 	const fullSig = JSON.stringify({
+		coachReceipts: draft.coachReceipts,
 		sessionId: draft.sessionId,
 		pausedAt: draft.pausedAt ?? null,
 		pausedMs: draft.pausedMs ?? 0,

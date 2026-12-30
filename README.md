@@ -12,6 +12,36 @@ Use **Copy previous** or **Copy first** to fill the next row. The minus shortcut
 
 During an active workout, every change saves immediately to IndexedDB on the device. Signed-in Supabase users who run `supabase/upgrade.sql` also get event-driven cloud draft auto-sync (`active_workout_drafts`, one row per user, cleared on finish or discard) so in-progress workouts survive reinstalls or device switches. Use **Cancel** in the workout header or **Stop & discard without saving** inside **Finish** to exit without saving.
 
+## Live workout controls
+
+In the active workout, tap a number to jump to an exercise. Amber means some working sets are logged, green with a check means all are logged. The dropdown shows the exact count. Only checked sets enter history. Tap **Start next set** when rest ends to stop the clock and focus the next row. This does not complete the set. The Android bubble turns amber at ten seconds and green at zero. The short double burst uses the Rest complete notification channel and obeys mute. Test it under **Quick tools → Floating timer & alerts**.
+
+### Sending a change from chat
+
+Sign in, start the workout and let the active draft sync. Ask a chat with authorized Supabase access to send the specific change to this session. There is no passive monitoring of conversations. The app listens while the workout screen is open and catches up on return or reconnect. Updates prefill editable rows. Use **Undo** before your next edit to revert. If the targeted exercise has changed since it was read, the app skips the stale update and keeps your entries. The saved split stays intact.
+
+For a trusted SQL writer, read the signed-in owner's current draft first. Use the session UUID and the exact exercise JSON from that read as parameters. The following insert targets just that session. Supply all remaining working sets in order. Use the current name to adjust loads or a different name to switch. For an addition, pass SQL NULL for $3. No client write permission or secret in the app is required. Run the additive upgrade in `supabase/upgrade.sql` before using this feature.
+
+```sql
+-- $1 owner UUID, $2 session UUID, $3 original exercise JSON or NULL, $4 plan JSON
+insert into public.workout_coach_updates (user_id, session_id, expected, plan)
+select user_id, session_id, $3::jsonb, $4::jsonb
+from public.active_workout_drafts
+where id = $1 and session_id = $2
+  and ($3::jsonb is null or exists (
+    select 1 from jsonb_array_elements(draft->'exercises') as e where e = $3::jsonb
+  ))
+returning id;
+```
+
+Example plan for a single remaining set
+
+```json
+{"name":"Cable Woodchopper","sets":[{"weightKg":12,"reps":12}],"restSec":75,"note":"Each side"}
+```
+
+Send one update per affected lift. If the insert returns no row, read the current draft again. A returned ID confirms queuing only. Check `draft.coachReceipts` and the new exercise values after sync to verify application. Reuse the same ID on transport retries. Finishing or discarding clears the inbox when the draft deletion syncs.
+
 ## Android app (single APK with built-in floating timer)
 
 IronLog ships as a single unified Android APK built with Capacitor from this same codebase (wrapping the web app and adding native floating countdown overlay, exact lock-screen rest alarms, and Android share-sheet file exports). No separate companion app or local pairing is required.

@@ -147,7 +147,7 @@ export function prescription(
 	ex: Pick<ActiveExerciseDraft, 'exerciseName' | 'targetSets' | 'targetRepRange'> & {
 		sets: (Pick<
 			ActiveExerciseDraft['sets'][number],
-			'id' | 'reps' | 'weightKg' | 'completed' | 'kind' | 'side'
+			'id' | 'reps' | 'weightKg' | 'completed' | 'kind' | 'side' | 'coachTarget'
 		> & { rir?: number | null })[];
 	},
 	sets: WorkoutSet[],
@@ -208,8 +208,7 @@ export function prescription(
 				.every((w, j) => w.weight_kg === stable[j].weight_kg && w.reps > stable[j].reps);
 		const feedback = p.feedback?.[prev[0]?.id];
 		const stim = getExerciseStimulusSignal(p, ex.exerciseName, today);
-		const cautious =
-			feedback === 'Too demanding' || feedback === 'Uncomfortable' || stim.jointPain;
+		const cautious = feedback === 'Too demanding' || feedback === 'Uncomfortable' || stim.jointPain;
 		const hold =
 			cautious ||
 			isDeload ||
@@ -304,6 +303,11 @@ export function prescription(
 				why = 'One more rep';
 			}
 		}
+		if (s.coachTarget && !s.completed) {
+			weight = s.weightKg;
+			reps = s.reps;
+			why = 'Live coach · ' + weight + ' kg × ' + reps;
+		}
 		return {
 			index: i,
 			weight,
@@ -312,6 +316,7 @@ export function prescription(
 			count,
 			targetRir: options?.targetRir ?? null,
 			apply:
+				!s.coachTarget &&
 				!!last &&
 				!s.completed &&
 				info.available &&

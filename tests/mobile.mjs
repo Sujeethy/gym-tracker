@@ -17,10 +17,15 @@ try {
 	await page.getByLabel('Protein (g)').fill('120');
 	await page.getByLabel('Body weight (kg)').fill('72.35');
 	await click('Save check-in');
-	await expect(page.getByText('72.35 kg', { exact: true })).toBeVisible();
+	await expect(page.getByText('72.35 kg', { exact: true }).first()).toBeVisible();
 	await click('Preview workout');
 	await click('Add program & start');
 	await expect(page.getByRole('button', { name: 'Show all', exact: true })).toBeVisible();
+	const jumps = page.locator('.segments button');
+	await expect(jumps.nth(4)).toBeVisible();
+	await jumps.nth(4).click();
+	await expect(jumps.nth(4)).toHaveAttribute('aria-pressed', 'true');
+	await jumps.first().click();
 	await click('Next');
 	await click('Previous');
 	await page.getByLabel('Weight increment').selectOption('1.25');
@@ -30,12 +35,15 @@ try {
 	await expect(page.locator('input[type=number]').first()).toHaveValue('2.5');
 	await click('Complete set');
 	await expect(page.getByText('25 kg lifted')).toBeVisible();
+	await expect(jumps.first()).toHaveAttribute('data-state', 'started');
+	await expect(page.locator('select[aria-label="Exercise"] option').first()).toContainText('1/3');
 	await click('Copy last completed set to next');
 	await expect(page.getByLabel('Weight in kg').nth(1)).toHaveValue('2.5');
 	await click('Swap');
 	await page.getByPlaceholder('Type any exercise...').fill('Alternate press');
 	await click('Swap Today Only');
 	await expect(page.getByRole('heading', { name: 'Alternate press' })).toBeVisible();
+	await expect(jumps.first()).toHaveAttribute('data-state', 'done');
 	await page.reload();
 	await expect(page.getByText('25 kg lifted')).toBeVisible();
 	await click('Finish');
@@ -98,6 +106,32 @@ try {
 		await page.setViewportSize({ width, height: 800 });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 	}
+	const partial = await browser.newPage({ viewport: { width: 360, height: 740 } });
+	await partial.clock.setFixedTime(new Date(2026, 11, 14, 12));
+	await partial.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
+	const tap = (name) =>
+		partial.getByRole('button', { name, exact: true }).first().click({ timeout: 8000 });
+	await tap('Preview workout');
+	await tap('Add program & start');
+	await tap('Complete set');
+	await tap('60s');
+	await partial.clock.setFixedTime(new Date(2026, 11, 14, 12, 1, 5));
+	await tap('Rest complete · Start next set');
+	await tap('Complete set');
+	await expect(partial.locator('.segments button').first()).toHaveAttribute(
+		'data-state',
+		'started'
+	);
+	await tap('Finish');
+	await tap('Save workout');
+	await expect(partial.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+	const logged = await partial.evaluate(async () => {
+		const { db } = await import('/src/lib/db.ts');
+		return db.workoutSets.toArray();
+	});
+	expect(logged).toHaveLength(2);
+	expect(logged.find((s) => s.set_number === 2).actual_rest_sec).toBe(65);
+	await partial.close();
 	console.log('Workout, resume, check-in, backup and four viewport checks passed');
 } finally {
 	await browser.close();

@@ -27,7 +27,7 @@ export function unlockAudio(): void {
 	}
 }
 
-export function playRestCompleteChime(): void {
+export function playRestCompleteChime(restSignal = false): void {
 	try {
 		const ctx = getAudioContext();
 		if (!ctx) return;
@@ -36,19 +36,22 @@ export function playRestCompleteChime(): void {
 		}
 
 		const now = ctx.currentTime;
-		const tones = [
-			{ freq: 660, start: 0, dur: 0.14 },
-			{ freq: 880, start: 0.16, dur: 0.2 },
-		];
+		const tones = restSignal
+			? [0, 0.32, 0.64, 1.36, 1.68, 2].map((start) => ({ freq: 860, start, dur: 0.24 }))
+			: [
+					{ freq: 660, start: 0, dur: 0.14 },
+					{ freq: 880, start: 0.16, dur: 0.2 },
+				];
 
 		for (const tone of tones) {
 			const osc = ctx.createOscillator();
 			const gain = ctx.createGain();
-			osc.type = 'sine';
+			osc.type = restSignal ? 'triangle' : 'sine';
 			osc.frequency.setValueAtTime(tone.freq, now + tone.start);
 
 			gain.gain.setValueAtTime(0.0001, now + tone.start);
 			gain.gain.exponentialRampToValueAtTime(0.18, now + tone.start + 0.02);
+			if (restSignal) gain.gain.setValueAtTime(0.18, now + tone.start + tone.dur - 0.04);
 			gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.dur);
 
 			osc.connect(gain);
@@ -64,7 +67,7 @@ export function playRestCompleteChime(): void {
 export function vibrateRestComplete(): void {
 	try {
 		if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-			navigator.vibrate([150, 80, 150]);
+			navigator.vibrate([240, 80, 240, 80, 240, 480, 240, 80, 240, 80, 240]);
 		}
 	} catch {
 		// Safe no-op
