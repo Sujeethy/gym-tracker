@@ -3,7 +3,6 @@ import { ANDROID_APK_URL, IronLogTimer } from './nativeTimer';
 
 export const releaseApi =
 	'https://api.github.com/repos/Sujeethy/gym-tracker/releases/tags/android-app';
-const cacheKey = 'ironlog:android-release-v1';
 const laterKey = 'ironlog:update-later';
 const hour = 3600000;
 
@@ -36,7 +35,11 @@ export function releaseCode(data: unknown) {
 }
 
 export function remindLater(code: number) {
-	localStorage.setItem(laterKey, JSON.stringify({ code, until: Date.now() + 24 * hour }));
+	try {
+		localStorage.setItem(laterKey, JSON.stringify({ code, until: Date.now() + 24 * hour }));
+	} catch {
+		/* Still allow closing when storage is inaccessible. */
+	}
 }
 function read(key: string) {
 	try {
@@ -51,22 +54,21 @@ function read(key: string) {
 export async function checkAndroidUpdate(manual = false) {
 	const { code: installed } = await IronLogTimer.installedBuild();
 	if (!Number.isSafeInteger(installed) || installed < 1) throw Error('Invalid installed build');
-	const cache = read(cacheKey);
-	let latest: number;
-	if (!manual && cache && cache.until > Date.now() && Number.isSafeInteger(cache.code)) {
-		latest = cache.code;
-	} else {
-		const response = await CapacitorHttp.get({
-			url: releaseApi,
-			headers: { Accept: 'application/vnd.github+json' },
-			connectTimeout: 6000,
-			readTimeout: 6000,
-			responseType: 'json',
-		});
-		if (response.status !== 200) throw Error('Release unavailable');
-		latest = releaseCode(response.data);
-		localStorage.setItem(cacheKey, JSON.stringify({ code: latest, until: Date.now() + 6 * hour }));
-	}
+	const response = await CapacitorHttp.get({
+		url: releaseApi,
+		headers: {
+			Accept: 'application/vnd.github+json',
+			'Cache-Control': 'no-cache',
+			'User-Agent': 'IronLog-Android',
+		},
+		connectTimeout: 6000,
+		readTimeout: 6000,
+		responseType: 'json',
+	});
+	if (response.status !== 200) throw Error('Release unavailable');
+	const latest = releaseCode(
+		typeof response.data === 'string' ? JSON.parse(response.data) : response.data
+	);
 	const snooze = read(laterKey);
 	return {
 		installed,

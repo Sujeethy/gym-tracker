@@ -1,4 +1,3 @@
-import { AndroidUpdate } from './AndroidUpdate';
 import { isNativeAndroid } from '../../lib/nativeTimer';
 import { Download } from 'lucide-react';
 import { useEffect, lazy, Suspense, useMemo, useState } from 'react';
@@ -381,7 +380,6 @@ export function Dashboard({
 					Log check-in
 				</button>
 			</div>
-			{isNativeAndroid() && <AndroidUpdate />}
 			{widgets.includes('Rank') && <RankCard p={p} stats={stats} open={onAthlete} />}
 			{widgets.some((k) => k !== 'Rank') && (
 				<section className="coach-card" aria-label="Today's Coaching Brief">

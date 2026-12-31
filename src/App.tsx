@@ -1,3 +1,4 @@
+import { AndroidUpdate } from './components/workout/AndroidUpdate';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useProfile } from './hooks/useAthlete';
 import { Loader2 } from 'lucide-react';
@@ -135,6 +136,7 @@ export function App() {
 			}}
 		>
 			<DialogHost />
+			{isNativeAndroid() && <AndroidUpdate />}
 			<Suspense fallback={null}>
 				<RestAlerts key={auth.userId} uid={auth.userId} silent={!!profile.silent} />
 			</Suspense>

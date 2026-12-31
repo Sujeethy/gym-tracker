@@ -68,7 +68,7 @@ Before merging, set the following GitHub Actions repository secrets from a trust
 
 Each new Actions run gets its run number plus five as the Android version code. Gaps are intentional. Retries keep the original code. Keep this workflow identity when moving or renaming workflows, and check the version floor first. The publisher rejects older releases and obsolete commits.
 
-The Android Training dashboard checks the public android-app release on open and resume, caching a successful result for six hours. Later silences that build for 24 hours. Quick tools → Check for updates bypasses both. Update now opens the fixed GitHub APK download in a browser. Confirm installation in Android. The first permanently signed APK may require a one-time reinstall if the previous key is unavailable. Sync, export a full encrypted backup and verify it before removing anything. Subsequent compatible updates retain app data.
+Android checks the public android-app release at startup and on return to the foreground. It shows a pop-up on any tab for a newer build. Automatic checks within 30 seconds of success are coalesced. Later silences that build for 24 hours. Quick tools → Check for updates bypasses both. Update now opens the fixed GitHub APK download in a browser. Confirm installation in Android. The first permanently signed APK may require a one-time reinstall if the previous key is unavailable. Sync, export a full encrypted backup and verify it before removing anything. Subsequent compatible updates retain app data.
 
 ## Athlete mode
 

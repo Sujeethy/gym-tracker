@@ -50,17 +50,33 @@ it('only offers the fixed release asset for a newer build', async () => {
 		expect((await checkAndroidUpdate()).show).toBe(false);
 	}
 });
-it('honors Later, uses cached results and allows a manual recheck', async () => {
+it('honors Later and allows a manual recheck', async () => {
 	await checkAndroidUpdate();
 	remindLater(20);
 	expect((await checkAndroidUpdate()).show).toBe(false);
-	expect(CapacitorHttp.get).toHaveBeenCalledTimes(1);
-	expect((await checkAndroidUpdate(true)).show).toBe(true);
 	expect(CapacitorHttp.get).toHaveBeenCalledTimes(2);
+	expect((await checkAndroidUpdate(true)).show).toBe(true);
+	expect(CapacitorHttp.get).toHaveBeenCalledTimes(3);
 	vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86400001);
 	expect((await checkAndroidUpdate()).show).toBe(true);
 });
 it('does not offer a download after a failed lookup', async () => {
 	vi.mocked(CapacitorHttp.get).mockRejectedValue(new Error('offline'));
 	await expect(checkAndroidUpdate()).rejects.toThrow('offline');
+});
+
+it('detects a release even just after checking the current build', async () => {
+	vi.mocked(IronLogTimer.installedBuild).mockResolvedValue({ code: 20 });
+	expect((await checkAndroidUpdate()).show).toBe(false);
+	vi.mocked(CapacitorHttp.get).mockResolvedValueOnce({
+		status: 200,
+		headers: {},
+		url: '',
+		data: JSON.stringify({ ...release, name: 'IronLog Android · Build 21' }),
+	});
+	expect(await checkAndroidUpdate()).toEqual({ installed: 20, latest: 21, show: true });
+});
+it('does not let Later hide a different release', async () => {
+	remindLater(19);
+	expect((await checkAndroidUpdate()).show).toBe(true);
 });
