@@ -12,6 +12,36 @@ Use **Copy previous** or **Copy first** to fill the next row. The minus shortcut
 
 During an active workout, every change saves immediately to IndexedDB on the device. Signed-in Supabase users who run `supabase/upgrade.sql` also get event-driven cloud draft auto-sync (`active_workout_drafts`, one row per user, cleared on finish or discard) so in-progress workouts survive reinstalls or device switches. Use **Cancel** in the workout header or **Stop & discard without saving** inside **Finish** to exit without saving.
 
+## Live workout controls
+
+In the active workout, tap a number to jump to an exercise. Amber means some working sets are logged, green with a check means all are logged. The dropdown shows the exact count. Only checked sets enter history. Tap **Start next set** when rest ends to stop the clock and focus the next row. This does not complete the set. The Android bubble turns amber at ten seconds and green at zero. The short double burst uses the Rest complete notification channel and obeys mute. Test it under **Quick tools → Floating timer & alerts**.
+
+### Sending a change from chat
+
+Sign in, start the workout and let the active draft sync. Ask a chat with authorized Supabase access to send the specific change to this session. There is no passive monitoring of conversations. The app listens while the workout screen is open and catches up on return or reconnect. Updates prefill editable rows. Use **Undo** before your next edit to revert. If the targeted exercise has changed since it was read, the app skips the stale update and keeps your entries. The saved split stays intact.
+
+For a trusted SQL writer, read the signed-in owner's current draft first. Use the session UUID and the exact exercise JSON from that read as parameters. The following insert targets just that session. Supply all remaining working sets in order. Use the current name to adjust loads or a different name to switch. For an addition, pass SQL NULL for $3. No client write permission or secret in the app is required. Run the additive upgrade in `supabase/upgrade.sql` before using this feature.
+
+```sql
+-- $1 owner UUID, $2 session UUID, $3 original exercise JSON or NULL, $4 plan JSON
+insert into public.workout_coach_updates (user_id, session_id, expected, plan)
+select user_id, session_id, $3::jsonb, $4::jsonb
+from public.active_workout_drafts
+where id = $1 and session_id = $2
+  and ($3::jsonb is null or exists (
+    select 1 from jsonb_array_elements(draft->'exercises') as e where e = $3::jsonb
+  ))
+returning id;
+```
+
+Example plan for a single remaining set
+
+```json
+{"name":"Cable Woodchopper","sets":[{"weightKg":12,"reps":12}],"restSec":75,"note":"Each side"}
+```
+
+Send one update per affected lift. If the insert returns no row, read the current draft again. A returned ID confirms queuing only. Check `draft.coachReceipts` and the new exercise values after sync to verify application. Reuse the same ID on transport retries. Finishing or discarding clears the inbox when the draft deletion syncs.
+
 ## Android app (single APK with built-in floating timer)
 
 IronLog ships as a single unified Android APK built with Capacitor from this same codebase (wrapping the web app and adding native floating countdown overlay, exact lock-screen rest alarms, and Android share-sheet file exports). No separate companion app or local pairing is required.
@@ -26,7 +56,19 @@ The floating overlay redraws once per second only while the screen is interactiv
 
 To build locally, run `npm run build:android` to build the web bundle and sync into `android/`, then run `cd android && ./gradlew assembleRelease` (or open `android/` in Android Studio). Release signing uses optional environment variables `IRONLOG_KEYSTORE_PATH`, `IRONLOG_KEYSTORE_PASS`, `IRONLOG_KEY_ALIAS`, and `IRONLOG_KEY_PASS`.
 
-In CI, `.github/workflows/build-android-apk.yml` builds, signs, verifies, and publishes `IronLog.apk` to the `android-app` release. To keep the same signing key across CI updates so Android upgrades in place, optionally set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, and `ANDROID_KEY_ALIAS` (otherwise CI signs with a temporary key).
+### Permanent signing and Android updates
+
+Pull requests run unit tests and build a debug APK. Only main can publish. The release workflow uses the same PKCS12 key every time and checks its SHA-256 certificate fingerprint before Gradle runs and on the finished APK. A missing or changed key stops the release. Keep an encrypted offline backup of the keystore and store its password separately. Never commit either value.
+
+Before merging, set the following GitHub Actions repository secrets from a trusted computer. Reuse the original key if available.
+
+- `ANDROID_KEYSTORE_BASE64` contains the base64-encoded PKCS12 file with a single private key. `ANDROID_KEYSTORE_PASS` unlocks the store and key. `ANDROID_KEY_ALIAS` defaults to `ironlog`.
+- `ANDROID_CERT_SHA256` is the lowercase SHA-256 digest of the exported DER certificate without separators.
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` supply public client configuration at build time. Use the modern sb_publishable_ key only. Users still authenticate normally.
+
+Each new Actions run gets its run number plus five as the Android version code. Gaps are intentional. Retries keep the original code. Keep this workflow identity when moving or renaming workflows, and check the version floor first. The publisher rejects older releases and obsolete commits.
+
+The Android Training dashboard checks the public android-app release on open and resume, caching a successful result for six hours. Later silences that build for 24 hours. Quick tools → Check for updates bypasses both. Update now opens the fixed GitHub APK download in a browser. Confirm installation in Android. The first permanently signed APK may require a one-time reinstall if the previous key is unavailable. Sync, export a full encrypted backup and verify it before removing anything. Subsequent compatible updates retain app data.
 
 ## Athlete mode
 

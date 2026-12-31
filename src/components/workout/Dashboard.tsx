@@ -1,3 +1,6 @@
+import { AndroidUpdate } from './AndroidUpdate';
+import { isNativeAndroid } from '../../lib/nativeTimer';
+import { Download } from 'lucide-react';
 import { useEffect, lazy, Suspense, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -378,6 +381,7 @@ export function Dashboard({
 					Log check-in
 				</button>
 			</div>
+			{isNativeAndroid() && <AndroidUpdate />}
 			{widgets.includes('Rank') && <RankCard p={p} stats={stats} open={onAthlete} />}
 			{widgets.some((k) => k !== 'Rank') && (
 				<section className="coach-card" aria-label="Today's Coaching Brief">
@@ -745,6 +749,12 @@ export function Dashboard({
 					<Fuel p={p} meals={meals} userId={userId} rows={rows} check={() => show('check')} />
 					<section className="panel tools">
 						<h2>Quick tools</h2>
+						{isNativeAndroid() && (
+							<button className="tool" onClick={() => window.dispatchEvent(new Event('ironlog:check-update'))}>
+								<Download size={17} />
+								Check for updates
+							</button>
+						)}
 						<button className="tool" onClick={() => openCalendar(dayKey(today))}>
 							<CalendarDays size={17} />
 							Training calendar

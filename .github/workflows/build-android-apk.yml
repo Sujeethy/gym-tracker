@@ -27,14 +27,28 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RELEASE_BUILD: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+        with:
+          persist-credentials: false
+
+      - name: Set Android build number
+        run: echo "IRONLOG_VERSION_CODE=$((GITHUB_RUN_NUMBER + 5))" >> "$GITHUB_ENV"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -56,7 +70,14 @@ jobs:
           CAPACITOR_BUILD: '1'
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-        run: npm run build
+        run: |
+          if [[ "$RELEASE_BUILD" == true ]]; then
+            [[ "$VITE_SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ && "$VITE_SUPABASE_PUBLISHABLE_KEY" =~ ^sb_publishable_[a-zA-Z0-9_-]+$ ]] || {
+              echo "::error::Configure SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY before releasing."
+              exit 1
+            }
+          fi
+          npm run build
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
@@ -72,93 +93,92 @@ jobs:
             "$SDKMANAGER" "platforms;android-$COMPILE_SDK" "build-tools;35.0.0"
           fi
 
-      - name: Prepare signing keystore
+      - name: Run unit tests and build a debug APK on pull requests
+        if: github.event_name == 'pull_request'
+        working-directory: android
+        run: bash gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Build with the permanent signing key
+        if: github.event_name != 'pull_request'
+        working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          IRONLOG_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          IRONLOG_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'ironlog' }}
+          EXPECTED_CERT: ${{ secrets.ANDROID_CERT_SHA256 }}
         run: |
-          KS_PATH="$RUNNER_TEMP/ironlog.p12"
-          ALIAS="${ANDROID_KEY_ALIAS:-ironlog}"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KS_PATH"
-            chmod 600 "$KS_PATH"
-            echo "IRONLOG_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEYSTORE_PASS=$ANDROID_KEYSTORE_PASS" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEY_PASS=$ANDROID_KEYSTORE_PASS" >> "$GITHUB_ENV"
-          else
-            PASS="$(openssl rand -hex 16)"
-            echo "::add-mask::$PASS"
-            keytool -genkeypair \
-              -alias "$ALIAS" \
-              -keystore "$KS_PATH" \
-              -storetype PKCS12 \
-              -storepass "$PASS" \
-              -keypass "$PASS" \
-              -keyalg RSA \
-              -keysize 3072 \
-              -validity 10000 \
-              -dname "CN=IronLog Android"
-            chmod 600 "$KS_PATH"
-            echo "IRONLOG_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-            echo "IRONLOG_KEY_PASS=$PASS" >> "$GITHUB_ENV"
-          fi
-
-      - name: Run unit tests and build signed release APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing permanent Android keystore}"
+          : "${IRONLOG_KEYSTORE_PASS:?Missing keystore password}"
+          : "${EXPECTED_CERT:?Missing signing certificate fingerprint}"
+          umask 077
+          export IRONLOG_KEYSTORE_PATH="$RUNNER_TEMP/ironlog.p12"
+          trap 'rm -f "$IRONLOG_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$IRONLOG_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+          CERT=$(keytool -exportcert -alias "$IRONLOG_KEY_ALIAS" -keystore "$IRONLOG_KEYSTORE_PATH" \
+            -storepass:env IRONLOG_KEYSTORE_PASS | sha256sum | cut -d' ' -f1)
+          [[ "$CERT" == "$EXPECTED_CERT" ]] || { echo "::error::Unexpected signing certificate"; exit 1; }
+          bash gradlew testDebugUnitTest assembleRelease --no-daemon
 
       - name: Verify APK signature and checksum
+        if: github.event_name != 'pull_request'
+        env:
+          EXPECTED_CERT: ${{ secrets.ANDROID_CERT_SHA256 }}
         run: |
           APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
           APK_OUT="$RUNNER_TEMP/IronLog.apk"
           cp "$APK_SRC" "$APK_OUT"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           TOOLS="$(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
-          if [ -f "$TOOLS/lib/apksigner.jar" ]; then
-            java -jar "$TOOLS/lib/apksigner.jar" verify --verbose "$APK_OUT"
-          else
-            "$TOOLS/apksigner" verify --verbose "$APK_OUT"
-          fi
+          "$TOOLS/apksigner" verify --print-certs "$APK_OUT" > "$RUNNER_TEMP/signer.txt"
+          grep -Fxi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signer.txt"
+          "$TOOLS/aapt" dump badging "$APK_OUT" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='app.ironlog.gym' versionCode='$IRONLOG_VERSION_CODE'" "$RUNNER_TEMP/badging.txt"
           sha256sum "$APK_OUT"
 
       - name: Upload APK artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: IronLog-Android-APK
           path: ${{ runner.temp }}/IronLog.apk
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: github.event_name != 'pull_request'
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: IronLog-Android-APK
+      - name: Publish verified APK and update information
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          APK="$RUNNER_TEMP/IronLog.apk"
-          SHA="$(sha256sum "$APK" | awk '{print $1}')"
-          sed 's/^          //' <<EOF > "$RUNNER_TEMP/release-notes.md"
-          Single unified **IronLog** Android app with the built-in floating rest countdown bubble, lock-screen exact rest alarms, and native share-sheet exports. No separate companion app needed.
-
-          ### Install & setup
-          1. Download and install \`IronLog.apk\` on your Android phone.
-          2. Open **IronLog** → **Quick tools → Floating timer & alerts**.
-          3. Allow **Notifications**, **Alarms & reminders**, and **Display over other apps**.
-          4. Tap **Test floating timer (15s)** and switch apps or lock your screen to verify alerts.
-          5. Sign in with your Supabase account (or restore an encrypted backup from **History & AI**) to load existing workouts.
-
-          ### Checksum
-          - SHA-256: \`${SHA}\`
-          EOF
-          if gh release view android-app >/dev/null 2>&1; then
-            gh release upload android-app "$APK" --clobber
-            gh release edit android-app --notes-file "$RUNNER_TEMP/release-notes.md"
+          set -euo pipefail
+          CODE=$((GITHUB_RUN_NUMBER + 5))
+          # Never replace a newer build with a retry of an old run.
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]] || {
+            echo "::error::A newer commit is on main. Dispatch the workflow from main."
+            exit 1
+          }
+          TITLE="IronLog Android · Build $CODE"
+          SHA="$(sha256sum IronLog.apk | cut -d' ' -f1)"
+          printf 'Android build %s\n\nDownload IronLog.apk and confirm Update in Android.\n\nSHA-256: `%s`\n' "$CODE" "$SHA" > notes.md
+          if gh release view android-app --json name --jq .name > previous.txt; then
+            OLD=$(cat previous.txt)
+            if [[ "$OLD" =~ Build[[:space:]]([0-9]+)$ ]] && (( BASH_REMATCH[1] > CODE )); then
+              echo "::error::Refusing to downgrade the published APK"
+              exit 1
+            fi
+            gh release upload android-app IronLog.apk --clobber
+            gh release edit android-app --title "$TITLE" --notes-file notes.md
           else
-            gh release create android-app "$APK" \
-              --title "IronLog (Android App)" \
-              --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release create android-app IronLog.apk --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md
           fi

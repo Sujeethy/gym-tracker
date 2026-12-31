@@ -87,18 +87,19 @@ public class RestOverlayService extends Service {
                     readyDismissScheduled = false;
                 }
                 bubble.setText(String.format(Locale.US, "%d:%02d", left / 60L, left % 60L));
-                bubble.setTextColor(0xffd6c6ff);
+                boolean imminent = left <= 10;
+                bubble.setTextColor(imminent ? 0xff271801 : 0xffd6c6ff);
                 if (bubbleBg != null) {
-                    bubbleBg.setColor(0xf51a1726);
+                    bubbleBg.setColor(imminent ? 0xffffce57 : 0xf51a1726);
                     bubbleBg.setStroke(dp(1.5f), 0xffb992ff);
                 }
                 main.postDelayed(this, 1000L);
             } else {
-                bubble.setText("Ready!");
-                bubble.setTextColor(0xfffde68a);
+                bubble.setText("GO!");
+                bubble.setTextColor(0xff04251c);
                 if (bubbleBg != null) {
-                    bubbleBg.setColor(0xf5261e12);
-                    bubbleBg.setStroke(dp(1.5f), 0xfffbbf24);
+                    bubbleBg.setColor(0xff65f9bd);
+                    bubbleBg.setStroke(dp(1.5f), 0xffdbfff1);
                 }
                 if (!readyDismissScheduled) {
                     readyDismissScheduled = true;
@@ -269,11 +270,11 @@ public class RestOverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = Math.max(dp(10), dm.widthPixels - dp(112));
+        lp.x = Math.max(dp(10), dm.widthPixels - dp(126));
         lp.y = dp(96);
 
         TextView view = new TextView(this);
-        view.setTextSize(17);
+        view.setTextSize(22);
         view.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         int padH = dp(16);
         int padV = dp(10);

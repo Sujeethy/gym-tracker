@@ -733,30 +733,44 @@ aside {
 	padding: 13px 15px;
 }
 .segments {
-	display: flex;
-	gap: 5px;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+	gap: 6px;
 	margin-top: 10px;
 }
 .segments button {
-	isolation: isolate;
 	position: relative;
-	flex: 1;
-	min-width: 29px;
-	border-radius: 8px;
+	border-radius: 10px;
 	background: #2a2b34;
-	min-height: 36px;
+	color: #dddde7;
+	min-height: 44px;
 	overflow: hidden;
 	font-weight: 750;
 }
+.segments button[data-state='done'] {
+	background: #86efc2;
+	color: #082d25;
+}
+.segments button[data-state='started'] {
+	background: #49371f;
+	color: #ffe3aa;
+}
 .segments button[aria-pressed='true'] {
-	outline: 1px solid var(--accent);
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+.segments small {
+	position: absolute;
+	top: 1px;
+	right: 4px;
+	font-size: 11px;
 }
 .segments span {
 	position: absolute;
-	inset: 0;
-	background: #614ba5;
-	z-index: -1;
+	left: 0;
+	bottom: 0;
+	height: 4px;
+	background: #fbbf24;
 }
 .session-nav select,
 .step {
@@ -935,7 +949,7 @@ aside {
 	}
 }
 @media (max-width: 640px) {
-	.active-log .session-nav.compact > :is(.mt-2, .segments),
+	.active-log .session-nav.compact > .mt-2,
 	.active-log .session-nav.compact > .lab > .line:first-child {
 		display: none;
 	}

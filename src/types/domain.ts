@@ -54,6 +54,7 @@ export interface WorkoutSet {
 }
 
 export interface ActiveSetDraft {
+	coachTarget?: boolean;
 	id: string;
 	kind?: string;
 	side?: string;
@@ -95,6 +96,7 @@ export interface ActiveExerciseDraft {
 }
 
 export interface RestTimerState {
+	acknowledgedSec?: number;
 	startedAt: number | null;
 	targetSec: number;
 	exerciseName: string;
@@ -104,6 +106,7 @@ export interface RestTimerState {
 }
 
 export interface ActiveWorkoutSession {
+	coachReceipts?: string[];
 	id: 'current';
 	sessionId: string;
 	pausedAt?: number;

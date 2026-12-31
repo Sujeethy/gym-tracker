@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { receivePlans } from '../liveCoach';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db';
 import {
@@ -10,7 +11,11 @@ import {
 	pullFromSupabase,
 	wasDraftPulledUnchanged,
 } from '../sync';
-import type { ActiveWorkoutDraftRow, ActiveWorkoutSession, WorkoutSession } from '../../types/domain';
+import type {
+	ActiveWorkoutDraftRow,
+	ActiveWorkoutSession,
+	WorkoutSession,
+} from '../../types/domain';
 
 const { ops, mockUpsert, mockDeleteEq, mockRange } = vi.hoisted(() => ({
 	ops: [] as string[],
@@ -138,8 +143,18 @@ describe('active_workout_drafts sync', () => {
 				},
 			],
 		});
-		await enqueueMutation('upsert', 'active_workout_drafts', USER_ID, draftSyncPayload(USER_ID, first));
-		await enqueueMutation('upsert', 'active_workout_drafts', USER_ID, draftSyncPayload(USER_ID, second));
+		await enqueueMutation(
+			'upsert',
+			'active_workout_drafts',
+			USER_ID,
+			draftSyncPayload(USER_ID, first)
+		);
+		await enqueueMutation(
+			'upsert',
+			'active_workout_drafts',
+			USER_ID,
+			draftSyncPayload(USER_ID, second)
+		);
 		expect(await db.syncQueue.count()).toBe(1);
 
 		await enqueueMutation('delete', 'active_workout_drafts', USER_ID, {
@@ -269,5 +284,79 @@ describe('active_workout_drafts sync', () => {
 		expect(draftSyncSignature(weightChanged).fullSig).not.toBe(baseSig.fullSig);
 		expect(draftSyncSignature(weightChanged).majorSig).toBe(baseSig.majorSig);
 		expect(draftSyncSignature(setCompleted).majorSig).not.toBe(baseSig.majorSig);
+	});
+});
+
+describe('live session edits', () => {
+	const command = (draft: ActiveWorkoutSession) => ({
+		id: crypto.randomUUID(),
+		user_id: draft.userId,
+		session_id: draft.sessionId,
+		expected: structuredClone(draft.exercises[0]),
+		plan: {
+			name: 'Bench Press',
+			sets: [
+				{ weightKg: 50, reps: 10 },
+				{ weightKg: 45, reps: 11 },
+			],
+		},
+	});
+	it('prefills upcoming rows without marking them done and supports undo without replay', () => {
+		const draft = makeDraft();
+		const row = command(draft);
+		const result = receivePlans(draft, [row, row])!;
+		expect(result.after.exercises[0].sets.map((s) => [s.completed, s.weightKg, s.reps])).toEqual([
+			[false, 50, 10],
+			[false, 45, 11],
+		]);
+		expect(result.after.exercises[0].sets[0].id).toBe('set-1');
+		expect(receivePlans(result.after, [row])).toBeNull();
+		expect(receivePlans(result.before, [row])).toBeNull();
+		expect(result.before.exercises).toEqual(draft.exercises);
+		expect(draftSyncSignature(result.before).fullSig).not.toBe(draftSyncSignature(draft).fullSig);
+	});
+	it('keeps completed work, timers and previous rest targets on a mid-lift switch', () => {
+		const draft = makeDraft();
+		const lift = draft.exercises[0];
+		const done = {
+			...lift.sets[0],
+			id: 'logged',
+			completed: true,
+			completedAt: draft.startedAt,
+			note: 'saved',
+		};
+		lift.sets.unshift(done);
+		const row = command(draft);
+		const result = receivePlans(draft, [
+			{ ...row, plan: { ...row.plan, name: 'Machine press', restSec: 90 } },
+		])!;
+		const [first, second] = result.after.exercises;
+		expect(first.sets).toEqual([done]);
+		expect(first.targetRestSec).toBe(120);
+		expect(second.swappedFor).toBe('Bench Press');
+		expect(second.targetRestSec).toBe(90);
+		expect(second.sets.every((s) => !s.completed && s.lastWeightKg === null)).toBe(true);
+		expect(result.after.restTimer).toEqual(draft.restTimer);
+	});
+	it('rejects mismatched users, stale snapshots, invalid loads and other sessions', () => {
+		const draft = makeDraft();
+		const row = command(draft);
+		expect(
+			receivePlans(draft, [
+				{ ...row, user_id: 'stranger' },
+				{ ...row, session_id: 'old' },
+				{ ...row, plan: { ...row.plan, sets: [{ weightKg: -2, reps: 5 }] } },
+			])
+		).toBeNull();
+		draft.exercises[0].sets[0].reps++;
+		expect(receivePlans(draft, [row])!.after.exercises).toEqual(draft.exercises);
+	});
+	it('adds a new exercise only once and preserves the rest of the session', () => {
+		const draft = makeDraft();
+		const row = command(draft);
+		const add = { ...row, expected: null, plan: { ...row.plan, name: 'Row' } };
+		const result = receivePlans(draft, [add, add])!;
+		expect(result.after.exercises.map((e) => e.exerciseName)).toEqual(['Bench Press', 'Row']);
+		expect(result.after.exercises[0]).toEqual(draft.exercises[0]);
 	});
 });

@@ -153,7 +153,8 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 					const reg = await navigator.serviceWorker.getRegistration();
 					if (reg) {
 						await reg.showNotification('Rest complete', {
-							body: 'Ready for your next set',
+							body: 'Start your next set',
+							requireInteraction: true,
 							tag: 'ironlog-rest',
 						});
 						return;
@@ -163,7 +164,7 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 				}
 			}
 			vibrateRestComplete();
-			playRestCompleteChime();
+			playRestCompleteChime(true);
 		}
 		let timeout = setTimeout(() => void fire(), Math.max(0, due - Date.now()));
 		const check = () => {
@@ -350,7 +351,7 @@ export default function RestAlerts({ uid, silent }: { uid: string; silent: boole
 									className="link"
 									onClick={() => {
 										unlockAudio();
-										playRestCompleteChime();
+										playRestCompleteChime(true);
 										vibrateRestComplete();
 									}}
 								>

@@ -36,6 +36,32 @@ create policy ironlog_active_draft_owner on public.active_workout_drafts for all
   using (user_id = auth.uid() and id = auth.uid())
   with check (user_id = auth.uid() and id = auth.uid());
 
+-- Session-scoped instructions from a trusted SQL writer. Clients can only read their own.
+create table if not exists public.workout_coach_updates (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.active_workout_drafts(id) on delete cascade,
+  session_id uuid not null,
+  created_at timestamptz not null default now(),
+  expected jsonb,
+  plan jsonb not null check (jsonb_typeof(plan) = 'object'),
+  check (expected is null or jsonb_typeof(expected) = 'object')
+);
+create index if not exists workout_coach_inbox on public.workout_coach_updates(user_id, session_id, created_at);
+alter table public.workout_coach_updates enable row level security;
+revoke all on public.workout_coach_updates from public, anon, authenticated;
+grant select on public.workout_coach_updates to authenticated;
+drop policy if exists ironlog_read_updates on public.workout_coach_updates;
+create policy ironlog_read_updates on public.workout_coach_updates for select to authenticated
+  using (user_id = (select auth.uid()));
+do $$
+begin
+  if exists (select from pg_publication where pubname = 'supabase_realtime' and not puballtables)
+    and not exists (select from pg_publication_tables where pubname = 'supabase_realtime'
+                    and schemaname = 'public' and tablename = 'workout_coach_updates') then
+    alter publication supabase_realtime add table public.workout_coach_updates;
+  end if;
+end $$;
+
 -- Only the server selects the owner. No arbitrary SQL or free-text notes.
 create or replace function public.ironlog_review(owner_id uuid, days integer default 28)
 returns jsonb language sql stable security invoker set search_path = '' as $$

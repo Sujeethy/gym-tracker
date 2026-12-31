@@ -1,3 +1,4 @@
+import { useLiveCoach } from '../../hooks/useLiveCoach';
 import { comparable, gear, setRecord } from '../../lib/athlete';
 import { updateProfile, useAthlete } from '../../hooks/useAthlete';
 import { Celebration, Recap, feedback } from '../athlete/Rewards';
@@ -104,6 +105,7 @@ export function WorkoutScreen({
 		before: ActiveWorkoutSession;
 		after: ActiveWorkoutSession;
 	} | null>(null);
+	const liveCoach = useLiveCoach(userId, activeSession?.sessionId, remember);
 	async function replace(
 		before: ActiveWorkoutSession,
 		after: ActiveWorkoutSession | null,
@@ -472,8 +474,11 @@ export function WorkoutScreen({
 		// Silent logging: capture actual_rest_sec from running working-set rest timer
 		// (skip capturing feeler/warm-up rest onto Working Set 1 so drift stays accurate)
 		const capturedRestSec =
-			markingDone && activeSession.restTimer.startedAt !== null && !activeSession.restTimer.isWarmup
-				? computeElapsedSec(activeSession.restTimer.startedAt, nowMs)
+			markingDone && !activeSession.restTimer.isWarmup
+				? (activeSession.restTimer.acknowledgedSec ??
+					(activeSession.restTimer.startedAt === null
+						? null
+						: computeElapsedSec(activeSession.restTimer.startedAt, nowMs)))
 				: null;
 
 		const nextExercises = activeSession.exercises.map((ex) => {
@@ -494,7 +499,10 @@ export function WorkoutScreen({
 
 		const nextTimer = markingDone
 			? {
-					startedAt: skipTimer ? null : nowMs,
+					startedAt:
+						skipTimer || !nextExercises.some((e) => e.sets.some((s) => !s.completed))
+							? null
+							: nowMs,
 					targetSec: targetEx.targetRestSec,
 					exerciseName: targetEx.exerciseName,
 					alerted: false,
@@ -1165,6 +1173,7 @@ export function WorkoutScreen({
 							onClick={async () => {
 								if (!(await replace(undo.after, undo.before, false))) return;
 								remember(null);
+								liveCoach.clear();
 								notify('');
 							}}
 						>
@@ -1257,23 +1266,61 @@ export function WorkoutScreen({
 						)}
 					</div>
 				)}
-				<div className="segments">
-					{lifts.map((ex, i) => (
-						<button
-							key={ex.id}
-							aria-label={'Focus ' + ex.exerciseName}
-							aria-pressed={i === index}
-							title={ex.exerciseName}
-							onClick={() => setFocus(ex.id)}
-						>
-							<span
-								style={{
-									width: (100 * ex.sets.filter((s) => s.completed).length) / ex.sets.length + '%',
-								}}
-							/>
-							{i + 1}
-						</button>
-					))}
+				{liveCoach.offline && (
+					<p role="status" className="mt-3 text-xs text-amber-200">
+						Live updates unavailable · Retrying automatically
+					</p>
+				)}
+				{liveCoach.notice && (
+					<div
+						role="status"
+						className="mt-3 rounded-xl bg-emerald-400/10 p-3 text-sm text-emerald-100 break-words"
+					>
+						<b>Coach update · Today only</b>
+						{liveCoach.notice.messages.map((message, i) => (
+							<p key={i}>{message}</p>
+						))}
+						<div className="flex gap-4">
+							{liveCoach.notice.focus && lifts.some((e) => e.id === liveCoach.notice?.focus) && (
+								<button
+									className="link"
+									onClick={() => {
+										setFocus(liveCoach.notice!.focus!);
+										liveCoach.clear();
+									}}
+								>
+									View exercise
+								</button>
+							)}
+							<button className="link" onClick={liveCoach.clear}>
+								Dismiss
+							</button>
+						</div>
+					</div>
+				)}
+				<div className="segments" role="group" aria-label="Jump to exercise">
+					{lifts.map((ex, i) => {
+						const done = ex.sets.filter((s) => s.completed).length;
+						const complete = done > 0 && done === ex.sets.length;
+						const label = i + 1 + '. ' + ex.exerciseName + ' · ' + done + '/' + ex.sets.length;
+						return (
+							<button
+								key={ex.id}
+								aria-label={label}
+								aria-pressed={i === index}
+								data-state={complete ? 'done' : done ? 'started' : 'pending'}
+								title={label}
+								onClick={() => setFocus(ex.id)}
+							>
+								{i + 1}
+								{complete ? (
+									<small aria-hidden="true">✓</small>
+								) : (
+									done > 0 && <span style={{ width: (100 * done) / ex.sets.length + '%' }} />
+								)}
+							</button>
+						);
+					})}
 				</div>
 				{index >= 0 && (
 					<div className="line">
@@ -1287,7 +1334,8 @@ export function WorkoutScreen({
 						>
 							{lifts.map((ex, i) => (
 								<option key={ex.id} value={ex.id}>
-									{i + 1}. {ex.exerciseName}
+									{i + 1}. {ex.sets.filter((s) => s.completed).length}/{ex.sets.length} ·{' '}
+									{ex.exerciseName}
 								</option>
 							))}
 						</select>
@@ -1525,9 +1573,20 @@ export function WorkoutScreen({
 						: 'All sets logged'
 				}
 				timer={restTimerView}
+				onStartNext={() => {
+					void editTimer((t) => {
+						t.acknowledgedSec = computeElapsedSec(t.startedAt, Date.now());
+						t.startedAt = null;
+						t.alerted = false;
+					});
+					if (upcomingLift && nextSet) {
+						setFocus(upcomingLift.id);
+						scrollToSet(nextSet.id);
+					}
+				}}
 				onAdd30s={() =>
 					void editTimer((t) => {
-						t.targetSec += 30;
+						t.targetSec = Math.max(t.targetSec, computeElapsedSec(t.startedAt, Date.now())) + 30;
 						t.alerted = false;
 					})
 				}

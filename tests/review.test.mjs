@@ -33,6 +33,20 @@ it('upgrades an existing PostgreSQL log twice and isolates review data', async (
 			`insert into check_ins(id,user_id,day,kg) values ('${user}:'||current_date,'${user}',current_date,80);
 			 insert into active_workout_drafts(id,user_id,session_id,draft) values ('${user}','${user}','${id}','{"sessionId":"${id}"}'::jsonb);`
 		);
+	await pg.exec(`insert into workout_coach_updates(user_id, session_id, plan)
+		select user_id, session_id, '{}' from active_workout_drafts`);
+	await pg.exec('set role authenticated');
+	expect((await pg.query('select user_id from workout_coach_updates')).rows).toEqual([
+		{ user_id: owner },
+	]);
+	await expect(pg.query("update workout_coach_updates set plan = '{}'")).rejects.toThrow(
+		/permission denied/
+	);
+	await pg.exec(`delete from active_workout_drafts where id = '${owner}'`);
+	expect((await pg.query('select * from workout_coach_updates')).rows).toHaveLength(0);
+	await pg.exec(
+		`insert into active_workout_drafts(id,user_id,session_id,draft) values ('${owner}','${owner}','${id}','{}')`
+	);
 	await pg.exec('set role authenticated');
 	expect((await pg.query('select * from check_ins')).rows).toHaveLength(1);
 	expect((await pg.query('select * from active_workout_drafts')).rows).toHaveLength(1);

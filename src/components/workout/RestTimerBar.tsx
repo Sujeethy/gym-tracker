@@ -9,6 +9,7 @@ interface RestTimerBarProps {
 	onAdjustSec?: (delta: number) => void;
 	onSetTargetSec?: (sec: number) => void;
 	onToggleMute: () => void;
+	onStartNext: () => void;
 	onDismiss: () => void;
 }
 
@@ -26,6 +27,7 @@ export function RestTimerBar({
 	onAdjustSec,
 	onSetTargetSec,
 	onToggleMute,
+	onStartNext,
 	onDismiss,
 }: RestTimerBarProps) {
 	if (!timer.active) return null;
@@ -41,7 +43,7 @@ export function RestTimerBar({
 			container: 'bg-amber-950/95 border-amber-500/60',
 			badge: 'text-amber-300',
 			bar: 'bg-amber-400',
-			label: 'Target Reached — Go!',
+			label: 'Ready',
 		},
 		drift: {
 			container: 'bg-red-950/95 border-red-500/70',
@@ -56,6 +58,16 @@ export function RestTimerBar({
 			<div
 				className={`mx-auto max-w-lg rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden pointer-events-auto transition-colors ${phaseClasses.container}`}
 			>
+				{timer.phase !== 'under' && (
+					<button
+						type="button"
+						aria-label="Rest complete · Start next set"
+						onClick={onStartNext}
+						className="w-full bg-amber-300 text-zinc-950 py-2 px-3 font-extrabold text-base"
+					>
+						<span role="status">Rest complete · Start next set</span>
+					</button>
+				)}
 				{preview && <p className="text-xs pt-2 px-3.5 truncate text-zinc-300">{preview}</p>}
 				<div className="px-3.5 py-2 flex items-center justify-between gap-2">
 					<div className="min-w-0">
