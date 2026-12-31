@@ -131,8 +131,27 @@ jobs:
           cp "$APK_SRC" "$APK_OUT"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           TOOLS="$(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
-          "$TOOLS/apksigner" verify --print-certs "$APK_OUT" > "$RUNNER_TEMP/signer.txt"
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signer.txt"
+          # Read the verified signer directly, independent of apksigner's display format.
+          cat > "$RUNNER_TEMP/VerifySigner.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+
+          class VerifySigner {
+              public static void main(String[] args) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  if (!result.isVerified()) throw new SecurityException("Invalid APK signature");
+                  var signers = result.getSignerCertificates();
+                  if (signers.size() != 1) throw new SecurityException("Expected exactly one APK signer");
+                  var digest = MessageDigest.getInstance("SHA-256").digest(signers.get(0).getEncoded());
+                  if (!HexFormat.of().formatHex(digest).equals(System.getenv("EXPECTED_CERT")))
+                      throw new SecurityException("APK signer differs from the pinned certificate");
+                  System.out.println("APK signature and pinned certificate verified");
+              }
+          }
+          JAVA
+          java -cp "$TOOLS/lib/apksigner.jar" "$RUNNER_TEMP/VerifySigner.java" "$APK_OUT"
           "$TOOLS/aapt" dump badging "$APK_OUT" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='app.ironlog.gym' versionCode='$IRONLOG_VERSION_CODE'" "$RUNNER_TEMP/badging.txt"
           sha256sum "$APK_OUT"
