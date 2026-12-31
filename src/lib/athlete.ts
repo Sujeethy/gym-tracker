@@ -75,6 +75,13 @@ const setup = z.object({
 });
 export const profileSchema = z.object({
 	menu: menuSchema.optional(),
+	dietMenus: z.record(z.string().date(), menuSchema).optional(),
+	dietSync: z
+		.record(
+			z.string().date(),
+			z.object({ revision: z.string().uuid().optional(), pending: z.string().uuid().optional() })
+		)
+		.optional(),
 	quickMeals: z
 		.record(
 			z.string().date(),

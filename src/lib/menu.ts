@@ -6,6 +6,23 @@ const rice = z.tuple([n, n, n, n, n, n]);
 const range = z.tuple([n, n.positive()]).refine(([a, b]) => a <= b);
 export const menuSchema = z.object({
 	version: z.literal(1),
+	cloud: z
+		.object({
+			slug: name,
+			updated: name,
+			grams: z.record(n),
+			schedule: z.record(
+				z.array(z.tuple([z.enum(['breakfast', 'snack', 'shake', 'oats', 'dinner']), name, name]))
+			),
+			swaps: z.array(
+				z.object({
+					title: name,
+					slot: z.enum(['snack', 'oats', 'dinner']),
+					values: z.tuple([n, n, n, n]),
+				})
+			),
+		})
+		.optional(),
 	foods: z.object({
 		chicken: food,
 		soya: food,

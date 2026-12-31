@@ -1,3 +1,6 @@
+import { useDietSync } from '../../hooks/useDietSync';
+import { references } from '../../lib/vitaminData';
+import { VitaminReport } from './VitaminReport';
 import { parseMenu, unpackMenu, type Menu } from '../../lib/menu';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -122,6 +125,7 @@ function Totals({ v, bands }: { v: Macros; bands: Menu['bands'] }) {
 	);
 }
 function Adjust({
+	yesterday,
 	menu,
 	row,
 	day,
@@ -130,6 +134,7 @@ function Adjust({
 	save,
 }: {
 	menu: Menu;
+	yesterday?: Meal;
 	row: Card;
 	day: DietDay;
 	date: Date;
@@ -137,6 +142,7 @@ function Adjust({
 	save: (day: DietDay) => Promise<boolean>;
 }) {
 	const slot = row.slot;
+	const [source, chooseSource] = useState('');
 	const [adding, toggle] = useState(false);
 	const [m, set] = useState<Meal>(day.meals[slot] || {});
 	const [error, report] = useState('');
@@ -149,7 +155,7 @@ function Adjust({
 	const base = m.base || 'soya';
 	const extras = m.extras || [];
 	const curry = current.items.find((i) => i.key === 'veg' || i.key === 'dal');
-	const workout = plan.type === 'workout';
+
 	const swapped = extras.some((e) => e.replace === 'meal');
 	const locked = extras.some(
 		(e) => e.replace && ['soya', 'chicken', 'paneer', 'veg', 'dal', 'rice'].includes(e.replace)
@@ -159,6 +165,16 @@ function Adjust({
 		<Sheet title={'Edit ' + row.title.toLowerCase()} close={close}>
 			<div className="nut-edit">
 				<p>{dayKey(date)} · Changes apply to this date only</p>
+				{yesterday && (
+					<button
+						className="link"
+						onClick={() =>
+							set({ ...yesterday, status: m.status, loggedSchedule: m.loggedSchedule })
+						}
+					>
+						Use yesterday’s portions & swaps
+					</button>
+				)}
 				<Numbers values={current.values} />
 				<p>
 					{match ? 'Within 25 kcal and 5 g protein of original' : 'Compared with original'} ·{' '}
@@ -307,6 +323,32 @@ function Adjust({
 						<p>100% = standard serving. Adjust oil separately.</p>
 					</details>
 				)}
+				{!swapped && (
+					<div className="diet-choices">
+						<b>Tap to skip or restore a food</b>
+						{current.original
+							.filter((i) => !extras.some((x) => x.replace === i.key))
+							.map((i) => {
+								const skipped = m.omit?.includes(i.key) ?? false;
+								return (
+									<button
+										key={i.key}
+										aria-pressed={!skipped}
+										onClick={() =>
+											set({
+												...m,
+												omit: skipped
+													? m.omit?.filter((k) => k !== i.key)
+													: [...(m.omit ?? []), i.key],
+											})
+										}
+									>
+										{skipped ? 'Restore' : '✓'} {i.name}
+									</button>
+								);
+							})}
+					</div>
+				)}
 				<Foods items={current.items} />
 				{extras.map((x, i) => (
 					<button
@@ -337,10 +379,19 @@ function Adjust({
 								...m,
 								extras: [
 									...(f.get('replace') === 'meal' ? [] : extras),
-									{ name, portion, values, oil, replace: String(f.get('replace')) || undefined },
+									{
+										name,
+										portion,
+										values,
+										oil,
+										vitaminSource: source || undefined,
+										grams: source ? Number(f.get('grams')) : undefined,
+										replace: String(f.get('replace')) || undefined,
+									},
 								],
 							});
 							report('');
+							chooseSource('');
 							e.currentTarget.reset();
 							e.currentTarget.closest('details')!.open = false;
 						}}
@@ -361,7 +412,7 @@ function Adjust({
 						</label>
 						<label>
 							Food name
-							<input name="food" required maxLength={100} />
+							<input name="food" placeholder="e.g. Namkeen" required maxLength={100} />
 						</label>
 						<label>
 							Serving · for rice include raw and cooked grams
@@ -375,9 +426,10 @@ function Adjust({
 										type="number"
 										min={0}
 										step="any"
-										max={i === 4 ? 5 : 30000}
+										max={30000}
 										key={name}
 										name={name}
+										defaultValue={i === 4 ? 0 : undefined}
 										required
 									/>
 								</label>
@@ -387,16 +439,21 @@ function Adjust({
 							Enter totals for the serving, including any oil. Ingredient swaps retain the separate
 							cooking oil line.
 						</p>
-						{workout && ['shake', 'snack'].includes(slot) && (
-							<label className="checkline">
-								<input type="checkbox" required />I chose a light, low-fat, low-fiber pre-workout
-								option.
-							</label>
-						)}
-						{slot === 'oats' && (
-							<label className="checkline">
-								<input type="checkbox" required />
-								Keep this meal fruit-free.
+						<label>
+							Vitamin estimate (optional)
+							<select value={source} onChange={(e) => chooseSource(e.target.value)}>
+								<option value="">Unknown / packaged food</option>
+								{Object.entries(references).map(([k, r]) => (
+									<option key={k} value={k}>
+										{r.name}
+									</option>
+								))}
+							</select>
+						</label>
+						{source && (
+							<label>
+								Edible grams for this match
+								<input type="number" name="grams" required min="0.1" max="30000" step="any" />
 							</label>
 						)}
 						<button className="secondary">Preview food</button>
@@ -415,7 +472,7 @@ function Adjust({
 					)}
 					{(m.oil ?? 0) > 2.5 && <p role="alert">A half batch can include up to 2.5 g oil.</p>}
 					{plan.oil > 5 && (
-						<p role="alert">Above the oil limit. Reduce an oil share before saving the plan.</p>
+						<p role="alert">Above your cooking oil goal. You can still log what you ate.</p>
 					)}
 					{plan.total[3] > menu.bands[3][1] && (
 						<p role="alert">Above your fat range. Review the oil and peanut portions.</p>
@@ -425,10 +482,7 @@ function Adjust({
 					<button
 						className="cta w-full"
 						disabled={
-							adding ||
-							(m.oil ?? 0) > 2.5 ||
-							plan.oil > 5 ||
-							(!!curry && Number(m.curryOil) > curry.values[3])
+							adding || (m.oil ?? 0) > 2.5 || (!!curry && Number(m.curryOil) > curry.values[3])
 						}
 						onClick={async () => {
 							if (await save(draft)) close();
@@ -861,8 +915,7 @@ function QuickLog({
 						>
 							<div className="min-w-0">
 								<b className="text-xs text-zinc-100 block truncate">
-									{food.name}{' '}
-									<span className="font-normal text-zinc-500">· {food.serving}</span>
+									{food.name} <span className="font-normal text-zinc-500">· {food.serving}</span>
 								</b>
 								<span className="text-[11px] text-zinc-400 tabular-nums">
 									{Math.round(food.kcal * mult)} kcal · +(
@@ -1146,7 +1199,7 @@ function AdaptiveNutritionCoach(
 			{/* Daily Food Log, Searchable Food Library & Custom Entry */}
 			<QuickLog uid={uid} p={p} today={today} rows={rows} sync={sync} />
 
-			{/* Optional Structured Menu Import tucked cleanly in details (auto-opens on #menu= deep link) */}
+			{/* Optional My meals Import tucked cleanly in details (auto-opens on #menu= deep link) */}
 			{!p.menu && (
 				<details className="surface" open={Boolean(pending)}>
 					<summary>Import structured menu (.json)</summary>
@@ -1175,9 +1228,7 @@ function AdaptiveNutritionCoach(
 								<b className="text-xs">
 									Five meals · {fmt(pending.target[0])} kcal · {pending.target[1]} g protein
 								</b>
-								<Numbers
-									values={calculate(defaultDay(props.today), props.today, pending).total}
-								/>
+								<Numbers values={calculate(defaultDay(props.today), props.today, pending).total} />
 								<button
 									className="cta"
 									onClick={async () => {
@@ -1215,7 +1266,27 @@ function AdaptiveNutritionCoach(
 
 export default function Nutrition(props: Props) {
 	const { p } = props;
-	const [mode, setMode] = useState<'coach' | 'menu'>('coach');
+	const [mode, setMode] = useState<'coach' | 'menu'>('menu');
+	const sync = useDietSync(props.uid, p);
+	const status = sync.message && (
+		<div className="line private">
+			<small role="status">{sync.message}</small>
+			{sync.conflict ? (
+				<>
+					<button className="link" onClick={() => void sync.resolve(true)}>
+						Keep this device
+					</button>
+					<button className="link" onClick={() => void sync.resolve(false)}>
+						Use cloud day
+					</button>
+				</>
+			) : (
+				<button className="link" onClick={sync.refresh}>
+					Refresh meals
+				</button>
+			)}
+		</div>
+	);
 	const [pendingMenu, setPendingMenu] = useState<Menu>();
 	useEffect(() => {
 		const get = () => {
@@ -1235,20 +1306,13 @@ export default function Nutrition(props: Props) {
 	if (p.menu) {
 		return (
 			<div className="space-y-3">
+				{status}
 				<div className="switcher">
-					<button
-						type="button"
-						aria-pressed={mode === 'coach'}
-						onClick={() => setMode('coach')}
-					>
+					<button type="button" aria-pressed={mode === 'coach'} onClick={() => setMode('coach')}>
 						Adaptive Coach
 					</button>
-					<button
-						type="button"
-						aria-pressed={mode === 'menu'}
-						onClick={() => setMode('menu')}
-					>
-						Structured Menu
+					<button type="button" aria-pressed={mode === 'menu'} onClick={() => setMode('menu')}>
+						My meals
 					</button>
 				</div>
 				{mode === 'menu' ? (
@@ -1265,15 +1329,18 @@ export default function Nutrition(props: Props) {
 	}
 
 	return (
-		<AdaptiveNutritionCoach
-			{...props}
-			initialPendingMenu={pendingMenu}
-			onClearPendingMenu={() => setPendingMenu(undefined)}
-		/>
+		<>
+			{status}
+			<AdaptiveNutritionCoach
+				{...props}
+				initialPendingMenu={pendingMenu}
+				onClearPendingMenu={() => setPendingMenu(undefined)}
+			/>
+		</>
 	);
 }
-function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
-	const { target, bands, reference } = menu;
+function Daily({ uid, p, today, rows, close, menu: activeMenu }: Props & { menu: Menu }) {
+	const [unfinished, filterMeals] = useState(false);
 	const [version, pin] = useState('');
 	const [chosen, select] = useState(''),
 		[edit, open] = useState<Slot>(),
@@ -1282,6 +1349,8 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 		[saving, busy] = useState(false);
 	const stamp = chosen || dayKey(today),
 		date = new Date(stamp + 'T12:00');
+	const menu = p.dietMenus?.[stamp] ?? activeMenu;
+	const { target, bands, reference } = menu;
 	const prior = p.diet?.[stamp];
 	const day = prior || defaultDay(date, p.diet);
 	const revision = JSON.stringify([stamp, day, menu]);
@@ -1305,20 +1374,33 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 	const existing = p.diet?.[next]?.meals.breakfast;
 	async function save(d: DietDay) {
 		if (saving || (edit && version !== revision)) return false;
-		if (calculate(d, date, menu).oil > 5) {
-			report('The selected meals exceed 5 g of counted oil. Adjust the oil first.');
-			return false;
-		}
+
 		busy(true);
 		report('');
 		try {
 			await updateProfile(uid, (v) => {
 				if (
 					JSON.stringify(v.diet?.[stamp]) !== JSON.stringify(prior) ||
-					JSON.stringify([stamp, v.diet?.[stamp] ?? defaultDay(date, v.diet), v.menu]) !== revision
+					JSON.stringify([
+						stamp,
+						v.diet?.[stamp] ?? defaultDay(date, v.diet),
+						v.dietMenus?.[stamp] ?? v.menu,
+					]) !== revision
 				)
 					throw Error();
-				return { ...v, diet: { ...v.diet, [stamp]: d } };
+				return {
+					...v,
+					diet: { ...v.diet, [stamp]: d },
+					...(menu.cloud
+						? {
+								dietMenus: { ...v.dietMenus, [stamp]: menu },
+								dietSync: {
+									...v.dietSync,
+									[stamp]: { ...v.dietSync?.[stamp], pending: crypto.randomUUID() },
+								},
+							}
+						: {}),
+				};
 			});
 			return true;
 		} catch {
@@ -1409,6 +1491,26 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 							Goal ≈{fmt(target[0])} kcal · {target[1]} g protein
 						</p>
 						<Totals bands={bands} v={logged ? plan.actual : plan.total} />
+						<div className="meal-jumps" aria-label="Jump to meal">
+							{plan.meals.map((m, i) => (
+								<button
+									key={m.slot}
+									className={m.status}
+									onClick={() => {
+										filterMeals(false);
+										requestAnimationFrame(() =>
+											document.getElementById('meal-' + m.slot)?.scrollIntoView({ block: 'start' })
+										);
+									}}
+									aria-label={'Meal ' + (i + 1) + ' ' + m.title + ' ' + m.status}
+								>
+									{m.status === 'eaten' ? '✓ ' : ''}
+									{i + 1}
+									<small>{fmt(m.counted[0])}</small>
+								</button>
+							))}
+						</div>
+						<small>Jump to meal · kcal per meal</small>
 						<small>
 							Item estimates from the menu. Calories are summed separately from rounded macros. The
 							shaded bands mark your ranges.
@@ -1482,10 +1584,12 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 					<section className="surface">
 						<h2>Weight trend</h2>
 						<p>{menu.notes[1]}</p>
-						<p>
-							Reference · {reference.kg} kg at {fmt(reference.maintenance)} kcal. Weekly goal +
-							{reference.minGain}–{reference.maxGain} kg.
-						</p>
+						{!menu.cloud && (
+							<p>
+								Reference · {reference.kg} kg at {fmt(reference.maintenance)} kcal. Weekly goal +
+								{reference.minGain}–{reference.maxGain} kg.
+							</p>
+						)}
 						<b>
 							{trend.current === null
 								? 'No recent check-ins'
@@ -1497,7 +1601,7 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 									' kg vs previous week'}
 						</b>
 						<p>Uses available check-ins. Meal logs stay separate from manual check-ins.</p>
-						{workout && (
+						{workout && menu.notes.length > 2 && (
 							<details>
 								<summary>My training & hydration notes</summary>
 								{menu.notes.slice(2).map((t) => (
@@ -1512,80 +1616,145 @@ function Daily({ uid, p, today, rows, close, menu }: Props & { menu: Menu }) {
 						<h2>
 							<Utensils size={19} /> Meals
 						</h2>
-						<small>Protein · Carbs · Fat</small>
+						<button
+							className="link"
+							aria-pressed={unfinished}
+							onClick={() => filterMeals(!unfinished)}
+						>
+							{unfinished ? 'Show all meals' : 'Incomplete · ' + (5 - plan.logged)}
+						</button>
 					</div>
-					{plan.meals.map((m, i) => (
-						<div key={stamp + m.slot}>
-							<section className={'surface nut-card ' + m.status}>
-								<div className="line">
-									<small>
-										Meal {i + 1} · {m.time}
-									</small>
-									<span>{m.status}</span>
-								</div>
-								<h2>{m.title}</h2>
-								<Numbers values={m.counted} />
-								<details open={i === 0}>
-									<summary>{m.items.map((v) => v.name).join(' · ')}</summary>
-									{m.skipped && <p>Skipped · original servings shown below.</p>}
-									<Foods items={m.items} />
-									{m.slot === 'oats' && <p>Keep fruit separate. Mix the oats with curd.</p>}
-									{workout && m.slot === 'snack' && (
-										<p>Chew thoroughly. Keep the next meal light.</p>
-									)}
-								</details>
-								<div className="nut-actions">
-									<button
-										disabled={saving}
-										onClick={() => {
-											select(stamp);
-											pin(revision);
-											open(m.slot);
-										}}
-									>
-										Edit
-									</button>
-									{(['skipped', 'eaten'] as const).map((s) => (
+					<small>P · Protein　 C · Carbs　 F · Fat</small>
+					{menu.cloud?.swaps.length ? (
+						<details className="surface">
+							<summary>Optional food swaps · choose one</summary>
+							<p>For planned meals only. Use Edit to change a logged meal.</p>
+							<p>{menu.notes[0]}</p>
+							<div className="diet-choices">
+								{menu.cloud.swaps.map((x) => {
+									const selected = day.meals[x.slot]?.extras?.some((e) => e.name === x.title);
+									return (
 										<button
-											key={s}
-											disabled={saving || (s === 'eaten' && stamp > dayKey(today))}
-											aria-pressed={m.status === s}
-											onClick={() =>
-												void save({
-													...day,
-													meals: {
-														...day.meals,
-														[m.slot]: {
-															...day.meals[m.slot],
-															status: m.status === s ? 'planned' : s,
-															loggedSchedule:
-																s === 'eaten' && m.status !== s ? plan.type : undefined,
-														},
-													},
-												})
+											key={x.title}
+											disabled={
+												saving ||
+												day.meals[x.slot]?.status === 'skipped' ||
+												menu.cloud!.swaps.some(
+													(o) =>
+														day.meals[o.slot]?.status === 'eaten' &&
+														day.meals[o.slot]?.extras?.some((e) => e.name === o.title)
+												) ||
+												day.meals[x.slot]?.status === 'eaten'
 											}
+											aria-pressed={!!selected}
+											onClick={() => {
+												const meals = { ...day.meals };
+												for (const opt of menu.cloud!.swaps) {
+													const m = meals[opt.slot] ?? {};
+													const extras = (m.extras ?? []).filter((e) => e.name !== opt.title);
+													if (opt === x && !selected) {
+														const key = { snack: 'chana', oats: 'oats', dinner: 'rice' }[x.slot];
+														const grams = Number(x.title.match(/([0-9.]+)\s*g/i)?.[1]) || undefined;
+														extras.push({
+															name: x.title,
+															portion: '1 addition',
+															values: x.values,
+															oil: 0,
+															vitaminSource: key,
+															grams: grams && key === 'rice' ? (grams * 100) / 34 : grams,
+														});
+													}
+													meals[opt.slot] = { ...m, extras };
+												}
+												void save({ ...day, meals });
+											}}
 										>
-											{s === 'eaten' && <Check size={15} />}
-											{m.status === s ? 'Undo' : s === 'eaten' ? 'Eaten' : 'Skip'}
+											{selected ? 'Remove · ' : ''}
+											{x.title} · {fmt(x.values[0])} kcal
 										</button>
-									))}
-								</div>
-							</section>
-							{workout && i === 2 && (
-								<div className="nut-gym">
-									<Clock3 size={19} />
-									<div>
-										<b>Gym · 4:00–5:30 or 4:30–6:00 PM</b>
-										<p>Hypertrophy · shake about 45 minutes before training.</p>
+									);
+								})}
+							</div>
+						</details>
+					) : null}
+					{unfinished && plan.logged === 5 && <p>All five meals marked eaten.</p>}
+
+					{plan.meals.map((m, i) =>
+						unfinished && m.status === 'eaten' ? null : (
+							<div key={stamp + m.slot}>
+								<section id={'meal-' + m.slot} className={'surface nut-card ' + m.status}>
+									<div className="line">
+										<small>
+											Meal {i + 1} · {m.time}
+										</small>
+										<span>{m.status}</span>
 									</div>
-								</div>
-							)}
-						</div>
-					))}
+									<h2>{m.title}</h2>
+									<Numbers values={m.counted} />
+									<details open={!m.skipped}>
+										<summary>{m.items.length} items · serving breakdown</summary>
+										{m.skipped && <p>Skipped · original servings shown below.</p>}
+										<Foods items={m.items} />
+										{m.slot === 'oats' && <p>Keep fruit separate. Mix the oats with curd.</p>}
+										{workout && m.slot === 'snack' && (
+											<p>Chew thoroughly. Keep the next meal light.</p>
+										)}
+									</details>
+									<div className="nut-actions">
+										<button
+											disabled={saving}
+											onClick={() => {
+												select(stamp);
+												pin(revision);
+												open(m.slot);
+											}}
+										>
+											Edit
+										</button>
+										{(['skipped', 'eaten'] as const).map((s) => (
+											<button
+												key={s}
+												disabled={saving || (s === 'eaten' && stamp > dayKey(today))}
+												aria-pressed={m.status === s}
+												onClick={() =>
+													void save({
+														...day,
+														meals: {
+															...day.meals,
+															[m.slot]: {
+																...day.meals[m.slot],
+																status: m.status === s ? 'planned' : s,
+																loggedSchedule:
+																	s === 'eaten' && m.status !== s ? plan.type : undefined,
+															},
+														},
+													})
+												}
+											>
+												{s === 'eaten' && <Check size={15} />}
+												{m.status === s ? 'Undo' : s === 'eaten' ? 'Eaten' : 'Skip'}
+											</button>
+										))}
+									</div>
+								</section>
+								{workout && i === 2 && (
+									<div className="nut-gym">
+										<Clock3 size={19} />
+										<div>
+											<b>Gym · 4:00–5:30 or 4:30–6:00 PM</b>
+											<p>Hypertrophy · shake about 45 minutes before training.</p>
+										</div>
+									</div>
+								)}
+							</div>
+						)
+					)}
+					<VitaminReport key={stamp} date={date} p={p} menu={activeMenu} logged={logged} />
 				</div>
 			</div>
 			{row && (
 				<Adjust
+					yesterday={p.diet?.[dayKey(date, -1)]?.meals[row.slot]}
 					menu={menu}
 					row={row}
 					date={date}

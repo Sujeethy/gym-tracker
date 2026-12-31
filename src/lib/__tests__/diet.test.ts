@@ -111,3 +111,89 @@ describe('Device menu', () => {
 	it('rejects incomplete imports', () =>
 		expect(() => menuSchema.parse({ ...menu, foods: {} })).toThrow());
 });
+
+import { reportDays, summarize } from '../vitamins';
+import { dietDay } from '../dietSchema';
+
+describe('Daily meal reports', () => {
+	const day = dietDay.parse({
+		meals: {
+			snack: {
+				status: 'eaten',
+				omit: ['banana'],
+				extras: [{ name: 'Snack', portion: '1 pack', values: [100, 1, 12, 5], oil: 0 }],
+			},
+			shake: { status: 'skipped' },
+		},
+	});
+	it('removes individual skipped foods and keeps a replacement local to its day', () => {
+		const d = reportDays(date, true, { diet: { '2026-12-14': day } }, menu);
+		expect(d.map((x) => x.stamp)).toEqual([
+			'2026-12-08',
+			'2026-12-09',
+			'2026-12-10',
+			'2026-12-11',
+			'2026-12-12',
+			'2026-12-13',
+			'2026-12-14',
+		]);
+		expect(d.at(-1)?.actual).toEqual([300, 21, 36, 9]);
+		expect(d[0].actual[0]).toBe(0);
+		expect(summarize(d, true).items.map((x) => x.key)).toEqual(['chana', 'seeds', 'extra0']);
+		expect(summarize(d, false).meals).toBe(34);
+		expect(summarize(d, true).rows.find((x) => x.name === 'C')?.goal).toBe(630);
+	});
+	it('scales vitamins by edible grams and leaves missing values unknown', () => {
+		const d = reportDays(
+			date,
+			false,
+			{
+				diet: {
+					'2026-12-14': {
+						meals: {
+							snack: {
+								status: 'eaten',
+								extras: [
+									{
+										replace: 'meal',
+										name: 'Fruit',
+										portion: '50g',
+										values: [44, 1, 11, 0],
+										oil: 0,
+										grams: 50,
+										vitaminSource: 'banana',
+									},
+								],
+							},
+						},
+					},
+				},
+			},
+			menu
+		);
+		const result = summarize(d, true);
+		expect(result.rows.find((x) => x.name === 'C')?.total).toBeCloseTo(4.35);
+		expect(result.rows.find((x) => x.name.startsWith('B7'))?.known).toBe(0);
+		expect(result.rows).toHaveLength(13);
+	});
+	it('keeps old menus for logged days and ignores future plans in eaten totals', () => {
+		const saved = {
+			...menu,
+			foods: {
+				...menu.foods,
+				chana: ['Pulse', '1 bowl', 250, 5, 20, 3] as typeof menu.foods.chana,
+			},
+		};
+		const d = reportDays(
+			date,
+			true,
+			{ diet: { '2026-12-14': day }, dietMenus: { '2026-12-14': saved } },
+			menu
+		);
+		expect(d.at(-1)?.actual[0]).toBe(450);
+		expect(summarize(d, true).logged).toBe(1);
+		expect(summarize(reportDays(date, false, {}, menu), true).rows.every((x) => !x.known)).toBe(
+			true
+		);
+	});
+});

@@ -321,3 +321,76 @@
 	display: block;
 	margin-top: 12px;
 }
+.vitamin-report,
+.diet-choices {
+	display: grid;
+	gap: 14px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.vitamin-report .vit-row {
+	display: grid;
+	gap: 2px;
+}
+.vitamin-report .vit-row b {
+	color: var(--accent);
+}
+.vitamin-report label,
+.diet-choices label {
+	display: grid;
+	gap: 5px;
+}
+.nutrition .nut-actions button,
+.diet-choices button {
+	min-height: 44px;
+}
+.diet-choices button {
+	padding: 8px;
+	border: 1px solid #ffffff30;
+	border-radius: 12px;
+}
+.diet-choices button[aria-pressed='true'] {
+	background: #61e2be24;
+	color: #61e2be;
+}
+.nutrition .nut-foods > div {
+	overflow-wrap: anywhere;
+}
+.nutrition .nut-foods .nut-numbers {
+	font-variant-numeric: tabular-nums;
+}
+.nutrition .nut-meals .nut-card > .nut-numbers {
+	padding: 8px 0;
+}
+.nutrition .nut-meals .nut-card > .nut-numbers b {
+	font-size: 18px;
+}
+.meal-jumps {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 6px;
+	margin-top: 16px;
+}
+.meal-jumps button {
+	background: #ffffff0c;
+	border-radius: 12px;
+	padding: 8px 0;
+	color: #e2d9ff;
+	font-weight: 700;
+	font-size: 16px;
+}
+.meal-jumps button.eaten {
+	color: #61e2be;
+	background: #61e2be17;
+}
+.meal-jumps button.skipped {
+	text-decoration: line-through;
+	opacity: 0.65;
+}
+.meal-jumps small {
+	display: block;
+	font-size: 11px;
+}
+.nutrition .nut-card {
+	scroll-margin-top: 82px;
+}

@@ -7,6 +7,8 @@ const extra = z.object({
 	values: macros,
 	oil: amount,
 	replace: z.string().optional(),
+	vitaminSource: z.string().optional(),
+	grams: amount.optional(),
 });
 export const slots = ['breakfast', 'snack', 'shake', 'oats', 'dinner'] as const;
 export const proteins = ['chicken', 'soya', 'paneer'] as const;
@@ -18,6 +20,7 @@ export const settings = z.object({
 	rice: z.object({ unit: z.enum(['raw', 'cooked']), g: amount }).optional(),
 	oil: amount.optional(),
 	curryOil: amount.optional(),
+	omit: z.array(z.string()).optional(),
 	portions: z.record(amount.max(10)).optional(),
 	extras: z.array(extra).optional(),
 });

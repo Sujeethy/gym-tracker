@@ -135,7 +135,11 @@ export function getDailyLoggedNutrition(
 
 	if (p.menu && p.diet?.[day]) {
 		const date = new Date(day + 'T12:00:00');
-		const calc = calculate(p.diet[day] || defaultDay(date, p.diet), date, p.menu);
+		const calc = calculate(
+			p.diet[day] || defaultDay(date, p.diet),
+			date,
+			p.dietMenus?.[day] ?? p.menu
+		);
 		if (calc.logged > 0 && calc.actual[0] > 0) {
 			return {
 				day,

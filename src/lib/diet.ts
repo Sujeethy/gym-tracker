@@ -59,6 +59,7 @@ export function defaultDay(date: Date, days: Record<string, DietDay> = {}): Diet
 		prior.status === 'eaten' &&
 		prior.base &&
 		prior.base !== 'paneer' &&
+		!prior.omit?.includes(prior.base) &&
 		!(prior.extras || []).some((e) => e.replace === prior.base || e.replace === 'meal') &&
 		(prior.portions?.[prior.base] ?? 1) === 1;
 	const breakfast = batch
@@ -80,6 +81,8 @@ export type Item = {
 	values: Macros;
 	oil: number;
 	custom?: boolean;
+	vitaminSource?: string;
+	grams?: number;
 };
 const fixed = {
 	snack: ['chana', 'banana', 'seeds'],
@@ -91,11 +94,14 @@ export function meal(slot: Slot, m: Meal, workout: boolean, menu: Menu) {
 	const original: Item[] = [];
 	function add(key: keyof typeof foods) {
 		const [name, portion, ...v] = foods[key];
+		if (key === 'dates' && menu.cloud && !menu.cloud.grams.dates) return;
 		const n = m.portions?.[key] ?? 1;
 		original.push({
 			key,
 			name,
 			portion: n === 1 ? portion : fmt(n * 100) + '% of ' + portion,
+			vitaminSource: key,
+			grams: menu.cloud?.grams[key] ? menu.cloud.grams[key] * n : undefined,
 			values: v.map((x) => x * n) as Macros,
 			oil: key === 'veg' || key === 'dal' ? m.curryOil || 0 : 0,
 		});
@@ -116,6 +122,8 @@ export function meal(slot: Slot, m: Meal, workout: boolean, menu: Menu) {
 		rice = riceFor(slot, m, menu);
 		original.push({
 			key: 'rice',
+			vitaminSource: 'rice',
+			grams: rice.cooked,
 			name: 'White rice',
 			portion: riceText(rice),
 			values: rice.values,
@@ -127,7 +135,7 @@ export function meal(slot: Slot, m: Meal, workout: boolean, menu: Menu) {
 		if (workout && slot === 'shake') add('salt');
 	}
 	const extras = m.extras || [];
-	const excluded = new Set(extras.map((x) => x.replace));
+	const excluded = new Set([...extras.map((x) => x.replace), ...(m.omit ?? [])]);
 	const items = original.filter((i) => !excluded.has(i.key) && !excluded.has('meal'));
 	items.push(...extras.map((e, i) => ({ ...e, key: 'extra' + i, custom: true })));
 	const values = sum(items.map((i) => i.values));
@@ -156,7 +164,7 @@ export function reschedule(day: DietDay, date: Date, schedule: DietDay['schedule
 }
 export function calculate(day: DietDay, date: Date, menu: Menu) {
 	const type = day.schedule ?? dayType(date);
-	const meals = timetable[type].map(([slot, time, title]) => {
+	const meals = (menu.cloud?.schedule[type] ?? timetable[type]).map(([slot, time, title]) => {
 		const m = day.meals[slot] || {};
 		return {
 			...meal(
