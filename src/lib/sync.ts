@@ -1,3 +1,4 @@
+import { refreshWarmups } from './refreshWarmups';
 import { db, LOCAL_USER_ID, setMeta } from './db';
 import { isSupabaseConfigured, supabase } from './supabase';
 import type {
@@ -409,6 +410,11 @@ export async function pullFromSupabase(userId: string): Promise<{ ok: boolean; e
 					const restored: ActiveWorkoutSession = { ...cloudDraft, id: 'current', userId };
 					await db.activeSession.put(restored);
 					lastPulledDraftSig.set(userId, draftSyncSignature(restored).fullSig);
+				}
+				const active = await db.activeSession.get('current');
+				if (active?.userId === userId) {
+					const refreshed = refreshWarmups(active, remoteExercises);
+					if (refreshed !== active) await db.activeSession.put(refreshed);
 				}
 			}
 		);
